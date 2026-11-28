@@ -69,17 +69,18 @@ Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
 
 | Outil | Rôle |
 |---|---|
-| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes du livre, couleurs inversées), `--workers N` (parties en parallèle) |
+| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes du livre, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/--eval-b data/tuned_<mode>.json` (remplace l'évaluation du bot par une évaluation réglée, recherche inchangée) |
 | `lichess_stats` | performances réelles sur Lichess, par version du moteur |
 | `prepare_eval_dataset` | extrait un échantillon du dump Lichess d'évaluations Stockfish |
 | `train_baseline_eval` | baselines de comparaison : moyenne, régression sur le matériel, `evaluate()` actuel |
+| `tune_eval` | Texel tuning : règle les constantes de `evaluation.py` sur les évaluations Stockfish (positions calmes seulement). `--mode shared` garde la structure actuelle, `--mode tapered` sépare milieu de partie et finale pour toutes les pièces. Écrit `data/tuned_<mode>.json` et `.py.txt` ; ne modifie pas `evaluation.py`. Pour tester le résultat : `arena --bot-a normal --eval-a data/tuned_tapered.json --bot-b normal --openings` |
 | `train_nnue` | entraîne le prototype NNUE (HalfKP 128×2-32-32, PyTorch) |
 | `arena_nnue` | fait jouer le NNUE contre un bot du registre, à temps égal ou à profondeur fixe (`--depth`) |
 | `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
 | `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
 | `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur) |
 
-Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn`, `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
+Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn` (et donc `numpy`, `scipy`), `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
 
 ### Données d'entraînement
 
@@ -119,6 +120,7 @@ app/
     minimax.py       recherche alpha-bêta
     evaluation.py    évaluation statique
     nnue_eval.py     évaluation par réseau HalfKP (prototype, dépend de torch)
+    tuned_eval.py    évaluation construite depuis des constantes réglées (arène seulement)
     random_bot.py
 lichess-bot-service/ Dockerfile + config de lichess-bot + book.bin (livre d'ouvertures)
 tools/               arène, suivi Lichess, entraînement (voir ci-dessus)

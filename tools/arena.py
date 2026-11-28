@@ -16,6 +16,10 @@ Options :
   ressemblent beaucoup.
 - `--workers N` : parties en parallele, une par process (la recherche est
   CPU-bound, des fils seraient bloques par le GIL).
+- `--eval-a FICHIER` / `--eval-b FICHIER` : remplace l'evaluation du bot par
+  une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`).
+  Le reste du bot (recherche, gestion du temps) ne change pas : on mesure
+  l'effet des seules constantes.
 
 Le bilan donne le score, l'ecart Elo avec sa marge a 95 % et la probabilite
 que A soit plus fort que B (voir `tools/match_stats.py`).
@@ -34,7 +38,7 @@ import argparse
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import chess
 
@@ -190,12 +194,34 @@ def _play_spec(bot_a, bot_b, spec: _GameSpec, max_plies: int, time_control) -> G
     return _play_game(white, black, max_plies, time_control, spec.opening)
 
 
+def _resolve_bot(name: str, eval_path: str | None = None):
+    """Bot du registre, avec au besoin une evaluation reglee a la place de la
+    sienne. None si le nom est inconnu."""
+    bot = get_bot(name)
+    if bot is None or eval_path is None:
+        return bot
+    if not hasattr(bot, "evaluate_fn"):
+        raise SystemExit(f"{name} n'a pas d'evaluation a remplacer")
+    # Import tardif : l'arene reste utilisable sans ce module.
+    from app.bots.tuned_eval import load_evaluate_fn
+
+    return replace(bot, evaluate_fn=load_evaluate_fn(eval_path))
+
+
 def _play_spec_by_name(
-    name_a: str, name_b: str, spec: _GameSpec, max_plies: int, time_control
+    name_a: str,
+    name_b: str,
+    spec: _GameSpec,
+    max_plies: int,
+    time_control,
+    eval_a: str | None = None,
+    eval_b: str | None = None,
 ) -> tuple[_GameSpec, GameResult]:
     """Point d'entree d'un worker. Les bots sont retrouves par leur nom : seuls
-    des noms et des resultats traversent la frontiere entre process."""
-    return spec, _play_spec(get_bot(name_a), get_bot(name_b), spec, max_plies, time_control)
+    des noms, des chemins et des resultats traversent la frontiere entre
+    process."""
+    bot_a, bot_b = _resolve_bot(name_a, eval_a), _resolve_bot(name_b, eval_b)
+    return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
 
 
 def _record_and_print(spec: _GameSpec, result: GameResult, games: int, score: _Score) -> None:
@@ -247,9 +273,11 @@ def run_match(
     time_control: TimeControl | None = None,
     openings: bool = False,
     workers: int = 1,
+    eval_a: str | None = None,
+    eval_b: str | None = None,
 ) -> _Score:
-    bot_a = get_bot(name_a)
-    bot_b = get_bot(name_b)
+    bot_a = _resolve_bot(name_a, eval_a)
+    bot_b = _resolve_bot(name_b, eval_b)
     if bot_a is None:
         raise SystemExit(f"Bot inconnu : {name_a}")
     if bot_b is None:
@@ -270,7 +298,7 @@ def run_match(
     score = _Score()
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [
-            pool.submit(_play_spec_by_name, name_a, name_b, spec, max_plies, time_control)
+            pool.submit(_play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b)
             for spec in _game_specs(games, openings)
         ]
         for future in as_completed(futures):
@@ -294,6 +322,8 @@ def main() -> None:
         "--openings", action="store_true", help="Faire partir chaque paire de parties d'une ligne de theorie"
     )
     parser.add_argument("--workers", type=int, default=1, help="Parties jouees en parallele (defaut : %(default)s)")
+    parser.add_argument("--eval-a", default=None, help="Evaluation reglee pour A (data/tuned_<mode>.json)")
+    parser.add_argument("--eval-b", default=None, help="Evaluation reglee pour B")
     args = parser.parse_args()
 
     workers = args.workers
@@ -307,20 +337,23 @@ def main() -> None:
             workers = max_workers
 
     cadence = f"pendule {args.tc}" if args.tc is not None else "budget fixe par coup"
+    label_a = args.bot_a if args.eval_a is None else f"{args.bot_a}[{os.path.basename(args.eval_a)}]"
+    label_b = args.bot_b if args.eval_b is None else f"{args.bot_b}[{os.path.basename(args.eval_b)}]"
     print(
-        f"{args.bot_a} (A) contre {args.bot_b} (B) : {args.games} parties, {cadence}, "
+        f"{label_a} (A) contre {label_b} (B) : {args.games} parties, {cadence}, "
         f"{'ouvertures du livre' if args.openings else 'position initiale'}, {workers} worker(s)"
     )
     score = run_match(
-        args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers
+        args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
+        args.eval_a, args.eval_b,
     )
 
     total = score.wins_a + score.wins_b + score.draws
     stats = match_stats(score.wins_a, score.wins_b, score.draws)
     print()
     print(f"Score sur {total} parties :")
-    print(f"  {args.bot_a} (A) : {score.wins_a}")
-    print(f"  {args.bot_b} (B) : {score.wins_b}")
+    print(f"  {label_a} (A) : {score.wins_a}")
+    print(f"  {label_b} (B) : {score.wins_b}")
     print(f"  Nulles        : {score.draws}")
     if args.tc is not None:
         print(f"  Defaites au temps : A {score.time_losses_a}, B {score.time_losses_b}")
