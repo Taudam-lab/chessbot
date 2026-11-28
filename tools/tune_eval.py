@@ -34,9 +34,26 @@ voit tout de suite.
 Les caracteristiques sont mises en cache dans `data/` : un second lancement
 (autre mode, autre lambda) ne repaie pas l'extraction.
 
+Deux cibles, selon le fichier :
+- `cp` (dump Lichess, `tools/prepare_eval_dataset.py`) : l'evaluation de
+  Stockfish, passee par la meme sigmoide (echelle fixe de 400).
+- `result` (parties du bot, `tools/selfplay.py`) : le resultat final de la
+  partie, 1 / 0,5 / 0 du point de vue des Blancs. C'est le Texel tuning
+  d'origine. L'echelle de la sigmoide est d'abord calee sur l'evaluation
+  actuelle, puis figee : les valeurs reglees restent dans l'echelle actuelle.
+  Entrainement et validation sont separes par partie, pas par position : les
+  positions d'une meme partie partagent leur resultat, les melanger rendrait
+  la validation trop optimiste.
+
+Premier essai, sur la cible `cp` : -63 et -100 Elo en match malgre ~20 % de
+loss en moins. Coller a Stockfish n'est pas mieux jouer : valider en match.
+
+`--symmetric` impose des tables symetriques gauche-droite (colonne a = h,
+b = g...) : deux fois moins de parametres de table, moins de bruit.
+
 Usage (depuis la racine du projet, avec numpy et scipy installes) :
     python -m tools.tune_eval --data data/eval_1500k.jsonl --mode shared
-    python -m tools.tune_eval --data data/eval_1500k.jsonl --mode tapered --workers 8
+    python -m tools.tune_eval --data data/selfplay.jsonl --mode shared --symmetric --lam 1e-7
 """
 
 from __future__ import annotations
@@ -155,31 +172,54 @@ def _tapered_layout() -> _Layout:
 _LAYOUT = _tapered_layout()
 
 
-def _shared_projection(layout: _Layout) -> tuple[sparse.csr_matrix, _Layout]:
-    """Matrice M telle que X_shared = X_tapered @ M, et le layout `shared`.
+def _projection(layout: _Layout, rename) -> tuple[sparse.csr_matrix, _Layout]:
+    """Fusionne des parametres : M telle que X_fusionne = X @ M.
 
-    Une colonne `PAWN_MG[t]` et sa jumelle `PAWN_EG[t]` portent des poids
-    phase/24 et (24 - phase)/24 qui somment a 1 : les fusionner redonne le
-    simple compte de pieces, exactement comme dans `evaluate()` actuel.
+    `rename(nom)` donne le nom fusionne (ou le nom lui-meme). La valeur de
+    depart d'un parametre fusionne est la moyenne des valeurs fusionnees. Dans
+    l'autre sens, `M @ w_fusionne` redonne un parametre par colonne d'origine.
     """
-    shared = _Layout()
+    merged = _Layout()
+    values: dict[str, list[float]] = {}
     rows: list[int] = []
     cols: list[int] = []
     for i, (name, value, kind) in enumerate(zip(layout.names, layout.initial, layout.kinds)):
-        if _is_piece_table(name):
-            merged = name.replace("_MG[", "[").replace("_EG[", "[")
-            if merged not in shared.index:
-                shared.add(merged, value, "both")
-            target = shared.index[merged]
-        else:
-            shared.add(name, value, kind)
-            target = shared.index[name]
+        new_name = rename(name)
+        if new_name not in merged.index:
+            # Fusionner un parametre de milieu de partie avec son jumeau de
+            # finale donne un parametre valable a toute phase.
+            merged_kind = "both" if new_name != name and ("_MG[" in name or "_EG[" in name) else kind
+            merged.add(new_name, value, merged_kind)
+            values[new_name] = []
+        values[new_name].append(value)
         rows.append(i)
-        cols.append(target)
+        cols.append(merged.index[new_name])
+    merged.initial = [float(np.mean(values[name])) for name in merged.names]
     projection = sparse.csr_matrix(
-        (np.ones(len(rows)), (rows, cols)), shape=(len(layout), len(shared))
+        (np.ones(len(rows)), (rows, cols)), shape=(len(layout), len(merged))
     )
-    return projection, shared
+    return projection, merged
+
+
+def _shared_name(name: str) -> str:
+    """Une colonne `PAWN_MG[t]` et sa jumelle `PAWN_EG[t]` portent des poids
+    phase/24 et (24 - phase)/24 qui somment a 1 : les fusionner redonne le
+    simple compte de pieces, exactement comme dans `evaluate()` actuel."""
+    if _is_piece_table(name):
+        return name.replace("_MG[", "[").replace("_EG[", "[")
+    return name
+
+
+_TABLE_SQUARE = re.compile(r"^((?:PAWN|KNIGHT|BISHOP|ROOK|QUEEN)(?:_MG|_EG)?|KING_MG|KING_EG)\[(\d+)\]$")
+
+
+def _symmetric_name(name: str) -> str:
+    """Case t et son miroir gauche-droite (`t ^ 7`) partagent un parametre."""
+    match = _TABLE_SQUARE.match(name)
+    if match is None:
+        return name
+    t = int(match.group(2))
+    return f"{match.group(1)}[{min(t, t ^ 7)}]"
 
 
 # ------------------------------------------------------------ extraction
@@ -303,16 +343,23 @@ def _is_quiet(board: chess.Board, static: int) -> bool:
         return False
 
 
-def _process_chunk(lines: list[str]):
-    """Execute dans un worker : renvoie des `array` (compacts, sans numpy)."""
+def _process_chunk(task: tuple[int, list[str]]):
+    """Execute dans un worker : renvoie des `array` (compacts, sans numpy).
+
+    La cible est `result` si la ligne en a un, sinon `cp`. Le numero de ligne
+    sert a regrouper les positions par partie.
+    """
+    offset, lines = task
     cols = array("i")
     vals = array("f")
     lengths = array("i")
     targets = array("f")
     statics = array("f")
-    for line in lines:
+    line_numbers = array("i")
+    for n, line in enumerate(lines, offset):
         record = json.loads(line)
-        if record.get("cp") is None:  # mats : pas de valeur en centipions
+        target = record.get("result", record.get("cp"))
+        if target is None:  # mats du dump Lichess : pas de valeur en centipions
             continue
         board = chess.Board(record["fen"])
         static = ev.evaluate(board)
@@ -322,23 +369,53 @@ def _process_chunk(lines: list[str]):
         cols.extend(feats.keys())
         vals.extend(feats.values())
         lengths.append(len(feats))
-        targets.append(record["cp"])
+        targets.append(target)
         statics.append(static if board.turn == chess.WHITE else -static)
-    return cols, vals, lengths, targets, statics
+        line_numbers.append(n)
+    return cols, vals, lengths, targets, statics, line_numbers
 
 
 def _read_chunks(path: str, limit: int | None):
     chunk: list[str] = []
+    offset = 0
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f):
             if limit is not None and n >= limit:
                 break
             chunk.append(line)
             if len(chunk) == _CHUNK:
-                yield chunk
+                yield offset, chunk
+                offset = n + 1
                 chunk = []
     if chunk:
-        yield chunk
+        yield offset, chunk
+
+
+def _game_ids(path: str, limit: int | None) -> np.ndarray:
+    """Numero de partie de chaque ligne d'un fichier `tools/selfplay.py`.
+
+    Champ `game` s'il existe ; sinon, une partie commence quand le numero de
+    demi-coup redescend (les parties sont ecrites d'un bloc, l'une apres
+    l'autre). Deux parties tres courtes peuvent etre confondues : sans
+    consequence, cela ne sert qu'a separer entrainement et validation.
+    """
+    ids = []
+    game = -1
+    previous_ply = None
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f):
+            if limit is not None and n >= limit:
+                break
+            record = json.loads(line)
+            if "game" in record:
+                ids.append(record["game"])
+                continue
+            ply = record["ply"]
+            if previous_ply is None or ply <= previous_ply:
+                game += 1
+            previous_ply = ply
+            ids.append(game)
+    return np.asarray(ids, dtype=np.int64)
 
 
 def _extract(path: str, limit: int | None, workers: int):
@@ -355,10 +432,10 @@ def _extract(path: str, limit: int | None, workers: int):
             read += _CHUNK
             kept += len(part[3])
             print(f"  {read:>9,d} lues, {kept:>9,d} gardees ({time.monotonic() - started:5.0f} s)", flush=True)
-    cols, vals, lengths, targets, statics = (np.concatenate([p[k] for p in parts]) for k in range(5))
+    cols, vals, lengths, targets, statics, lines = (np.concatenate([p[k] for p in parts]) for k in range(6))
     indptr = np.zeros(len(lengths) + 1, dtype=np.int64)
     np.cumsum(lengths, out=indptr[1:])
-    return indptr, cols, vals, targets, statics
+    return indptr, cols, vals, targets, statics, lines
 
 
 def _load_features(path: str, limit: int | None, workers: int, rebuild: bool):
@@ -366,37 +443,56 @@ def _load_features(path: str, limit: int | None, workers: int, rebuild: bool):
     cache = os.path.join(os.path.dirname(path) or ".", f"tune_cache_{stem}_{limit or 'all'}.npz")
     if os.path.exists(cache) and not rebuild:
         data = np.load(cache)
-        if data["n_params"] == len(_LAYOUT):
+        if data["n_params"] == len(_LAYOUT) and "lines" in data:
             print(f"Caracteristiques lues depuis {cache}")
-            return data["indptr"], data["cols"], data["vals"], data["targets"], data["statics"]
-        print("Cache perime (le jeu de parametres a change), reextraction.")
+            return tuple(data[k] for k in ("indptr", "cols", "vals", "targets", "statics", "lines"))
+        print("Cache perime (format ou jeu de parametres change), reextraction.")
     print(f"Extraction des caracteristiques de {path} ({workers} process)...")
-    indptr, cols, vals, targets, statics = _extract(path, limit, workers)
-    np.savez(cache, indptr=indptr, cols=cols, vals=vals, targets=targets, statics=statics, n_params=len(_LAYOUT))
+    indptr, cols, vals, targets, statics, lines = _extract(path, limit, workers)
+    np.savez(cache, indptr=indptr, cols=cols, vals=vals, targets=targets, statics=statics, lines=lines,
+             n_params=len(_LAYOUT))
     print(f"Cache ecrit : {cache}")
-    return indptr, cols, vals, targets, statics
+    return indptr, cols, vals, targets, statics, lines
 
 
 # ---------------------------------------------------------- optimisation
 
 
-def _sigmoid(cp: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-cp * (_LN10 / _SCALE)))
+def _sigmoid(cp: np.ndarray, scale: float = _SCALE) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-cp * (_LN10 / scale)))
 
 
-def _loss(X: sparse.csr_matrix, w: np.ndarray, p_target: np.ndarray) -> float:
-    return float(np.mean((_sigmoid(X @ w) - p_target) ** 2))
+def _loss(X: sparse.csr_matrix, w: np.ndarray, p_target: np.ndarray, scale: float = _SCALE) -> float:
+    return float(np.mean((_sigmoid(X @ w, scale) - p_target) ** 2))
 
 
-def _fit(X, p_target, w0, lam, maxiter):
+def _fit_scale(predictions: np.ndarray, results: np.ndarray) -> float:
+    """Echelle de sigmoide qui colle le mieux l'evaluation actuelle aux
+    resultats (section doree : la loss est unimodale en l'echelle)."""
+
+    def loss(scale: float) -> float:
+        return float(np.mean((_sigmoid(predictions, scale) - results) ** 2))
+
+    low, high = 50.0, 3000.0
+    ratio = (math.sqrt(5) - 1) / 2
+    for _ in range(60):
+        a, b = high - ratio * (high - low), low + ratio * (high - low)
+        if loss(a) < loss(b):
+            high = b
+        else:
+            low = a
+    return (low + high) / 2
+
+
+def _fit(X, p_target, w0, lam, maxiter, scale=_SCALE):
     n = X.shape[0]
     XT = X.T.tocsr()
 
     def objective(w):
-        p = _sigmoid(X @ w)
+        p = _sigmoid(X @ w, scale)
         r = p - p_target
         loss = np.mean(r * r) + lam * np.sum((w - w0) ** 2)
-        grad_pred = (2.0 / n) * r * p * (1.0 - p) * (_LN10 / _SCALE)
+        grad_pred = (2.0 / n) * r * p * (1.0 - p) * (_LN10 / scale)
         grad = XT @ grad_pred + 2.0 * lam * (w - w0)
         return loss, grad
 
@@ -484,15 +580,20 @@ def main() -> None:
     parser.add_argument("--data", default="data/eval_1500k.jsonl")
     parser.add_argument("--limit", type=int, default=None, help="nombre de lignes lues (defaut : tout)")
     parser.add_argument("--mode", choices=("shared", "tapered"), default="shared")
+    parser.add_argument("--symmetric", action="store_true", help="tables symetriques gauche-droite")
     parser.add_argument("--lam", type=float, default=1e-9, help="rappel vers les valeurs actuelles")
     parser.add_argument("--maxiter", type=int, default=500)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--val-share", type=float, default=0.1)
     parser.add_argument("--rebuild", action="store_true", help="ignore le cache de caracteristiques")
-    parser.add_argument("--out", default=None, help="prefixe des fichiers produits (defaut : data/tuned_<mode>)")
+    parser.add_argument("--out", default=None,
+                        help="prefixe des fichiers produits (defaut : data/tuned_<mode>[_wdl][_sym])")
     args = parser.parse_args()
 
-    indptr, cols, vals, targets, statics = _load_features(args.data, args.limit, args.workers, args.rebuild)
+    with open(args.data, encoding="utf-8") as f:
+        on_results = "result" in json.loads(f.readline())
+
+    indptr, cols, vals, targets, statics, lines = _load_features(args.data, args.limit, args.workers, args.rebuild)
     X = sparse.csr_matrix((vals.astype(np.float64), cols, indptr), shape=(len(targets), len(_LAYOUT)))
     w0 = np.array(_LAYOUT.initial)
 
@@ -505,41 +606,63 @@ def main() -> None:
         bad = int(np.argmax(np.abs(drift)))
         raise SystemExit(f"La linearisation ne colle plus a evaluate() (position {bad}) : corriger _features().")
 
+    # `layout` / `w0` : parametres du mode (ce qu'on exporte), w0 = valeurs
+    # actuelles exactes. `fit_layout` : apres fusion eventuelle des cases
+    # symetriques, ce que l'optimiseur voit reellement.
     layout = _LAYOUT
     if args.mode == "shared":
-        projection, layout = _shared_projection(_LAYOUT)
+        projection, layout = _projection(_LAYOUT, _shared_name)
         X = (X @ projection).tocsr()
         w0 = np.array(layout.initial)
+    expand = None
+    X_fit, fit_layout = X, layout
+    if args.symmetric:
+        expand, fit_layout = _projection(layout, _symmetric_name)
+        X_fit = (X @ expand).tocsr()
+    w0_fit = np.array(fit_layout.initial)
 
     rng = np.random.default_rng(0)
-    is_val = rng.random(len(targets)) < args.val_share
-    X_train, X_val = X[~is_val], X[is_val]
-    p_target = _sigmoid(targets.astype(np.float64))
+    if on_results:
+        # Separation par partie : toutes les positions d'une partie du meme cote.
+        games = _game_ids(args.data, args.limit)[lines]
+        is_val = rng.random(int(games.max()) + 1)[games] < args.val_share
+        p_target = targets.astype(np.float64)
+        scale = _fit_scale(X[~is_val] @ w0, p_target[~is_val])
+        print(f"Cible : resultats de {len(np.unique(games)):,d} parties. Echelle de sigmoide calee : {scale:.0f} cp")
+    else:
+        is_val = rng.random(len(targets)) < args.val_share
+        scale = _SCALE
+        p_target = _sigmoid(targets.astype(np.float64))
     p_train, p_val = p_target[~is_val], p_target[is_val]
+    X_train, X_val = X[~is_val], X[is_val]
 
-    print(f"Mode {args.mode} : {len(layout)} parametres, {X_train.shape[0]:,d} positions d'entrainement, "
-          f"{X_val.shape[0]:,d} de validation")
-    before = (_loss(X_train, w0, p_train), _loss(X_val, w0, p_val))
+    print(f"Mode {args.mode}{' symetrique' if args.symmetric else ''} : {len(fit_layout)} parametres, "
+          f"{X_train.shape[0]:,d} positions d'entrainement, {X_val.shape[0]:,d} de validation")
+    before = (_loss(X_train, w0, p_train, scale), _loss(X_val, w0, p_val, scale))
     print(f"Loss initiale : entrainement {before[0]:.6f}, validation {before[1]:.6f}")
 
     started = time.monotonic()
-    w = _fit(X_train, p_train, w0, args.lam, args.maxiter)
-    after = (_loss(X_train, w, p_train), _loss(X_val, w, p_val))
+    w_fit = _fit(X_fit[~is_val], p_train, w0_fit, args.lam, args.maxiter, scale)
+    w = w_fit if expand is None else expand @ w_fit
+    after = (_loss(X_train, w, p_train, scale), _loss(X_val, w, p_val, scale))
     print(f"Loss finale   : entrainement {after[0]:.6f}, validation {after[1]:.6f} "
           f"({time.monotonic() - started:.0f} s)")
     print(f"Gain sur la validation : {100 * (1 - after[1] / before[1]):.1f} %")
 
-    clip = 1000
-    cp_val = np.clip(targets[is_val], -clip, clip)
-    mae0 = np.mean(np.abs(np.clip(X_val @ w0, -clip, clip) - cp_val))
-    mae1 = np.mean(np.abs(np.clip(X_val @ w, -clip, clip) - cp_val))
-    print(f"Ecart moyen a Stockfish (validation, borne a {clip} cp) : {mae0:.1f} -> {mae1:.1f} cp")
+    if not on_results:
+        clip = 1000
+        cp_val = np.clip(targets[is_val], -clip, clip)
+        mae0 = np.mean(np.abs(np.clip(X_val @ w0, -clip, clip) - cp_val))
+        mae1 = np.mean(np.abs(np.clip(X_val @ w, -clip, clip) - cp_val))
+        print(f"Ecart moyen a Stockfish (validation, borne a {clip} cp) : {mae0:.1f} -> {mae1:.1f} cp")
 
     _report_scalars(layout, w0, w)
 
     params, snippet = _export(layout, w, args.mode)
     params["loss"] = {"train_before": before[0], "val_before": before[1], "train_after": after[0], "val_after": after[1]}
-    prefix = args.out or os.path.join("data", f"tuned_{args.mode}")
+    params["scale"] = scale
+    suffix = ("_wdl" if on_results else "") + ("_sym" if args.symmetric else "")
+    prefix = args.out or os.path.join("data", f"tuned_{args.mode}{suffix}")
     with open(prefix + ".json", "w", encoding="utf-8") as f:
         json.dump(params, f, indent=1)
     with open(prefix + ".py.txt", "w", encoding="utf-8") as f:
