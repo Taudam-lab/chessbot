@@ -12,7 +12,9 @@ actif au centre) ; on interpole entre les deux selon le materiel restant, sinon
 le bot garde son roi dans un coin en finale de pions.
 
 S'y ajoute un terme de securite du roi (abri de pions, colonnes ouvertes
-alentour), lui aussi cantonne au milieu de partie.
+alentour), lui aussi cantonne au milieu de partie, et un terme de structure de
+pions : pions passes (bonus croissant avec la rangee, et en finale selon la
+distance des deux rois au pion), pions doubles et pions isoles.
 """
 
 import chess
@@ -52,6 +54,28 @@ SEMI_OPEN_FILE_PENALTY_MG = 14
 OPEN_FILE_EXTRA_MG = 10
 #: Nombre de pions d'abri attendus devant un roi correctement roque.
 _EXPECTED_SHIELD_PAWNS = 3
+
+# Structure de pions. Les tableaux sont indexes par la rangee relative du pion :
+# 0 = 1re rangee de son camp, 6 = 7e rangee (juste avant la promotion).
+#: Bonus de pion passe. Modere en milieu de partie, ou les pieces l'arretent
+#: facilement ; fort en finale, ou il decide souvent la partie. La table
+#: piece/case des pions recompense deja l'avance : ces bonus s'y ajoutent.
+PASSED_PAWN_MG = (0, 0, 5, 10, 20, 35, 55, 0)
+PASSED_PAWN_EG = (0, 5, 10, 20, 40, 65, 100, 0)
+#: Finale seulement : poids de la distance des rois a la case devant le pion
+#: passe, par rangee relative. Un pion encore sur sa moitie d'echiquier est trop
+#: loin de la promotion pour que la course des rois compte deja.
+_PASSED_KING_WEIGHT = (0, 0, 0, 1, 2, 3, 4, 0)
+#: Par case d'eloignement du roi adverse : il arrivera trop tard pour bloquer.
+PASSED_ENEMY_KING_DIST_EG = 3
+#: Par case d'eloignement de notre roi : il ne pourra pas escorter le pion.
+PASSED_OWN_KING_DIST_EG = 1
+#: Par pion en trop sur une colonne.
+DOUBLED_PAWN_MG = 10
+DOUBLED_PAWN_EG = 20
+#: Par pion sans pion ami sur les colonnes voisines : personne ne peut le defendre.
+ISOLATED_PAWN_MG = 10
+ISOLATED_PAWN_EG = 15
 
 # Tables piece/case, ecrites du point de vue des Blancs et en lecture visuelle :
 # la premiere ligne est la 8e rangee (a8..h8), la derniere est la 1re (a1..h1).
@@ -228,6 +252,137 @@ _SHIELD = [
 _KING_FILES = [_neighbour_files(sq) for sq in range(64)]
 
 
+def _front_mask(color: chess.Color, square: int, files: tuple[int, ...]) -> int:
+    """Cases strictement devant `square` (dans le sens de marche de `color`),
+    sur les colonnes `files`."""
+    rank_index = chess.square_rank(square)
+    ranks = range(rank_index + 1, 8) if color == chess.WHITE else range(rank_index)
+    mask = 0
+    for rank_ in ranks:
+        for file_ in files:
+            if 0 <= file_ <= 7:
+                mask |= chess.BB_SQUARES[chess.square(file_, rank_)]
+    return mask
+
+
+def _passed_span(color: chess.Color, square: int) -> int:
+    """Cases ou un pion adverse empecherait le pion d'etre passe : devant lui,
+    sur sa colonne (il le bloque) et sur les deux voisines (il le prendrait)."""
+    file_index = chess.square_file(square)
+    return _front_mask(color, square, (file_index - 1, file_index, file_index + 1))
+
+
+def _front_file(color: chess.Color, square: int) -> int:
+    return _front_mask(color, square, (chess.square_file(square),))
+
+
+_PASSED_SPAN = [
+    [_passed_span(chess.BLACK, sq) for sq in range(64)],
+    [_passed_span(chess.WHITE, sq) for sq in range(64)],
+]
+_FRONT_FILE = [
+    [_front_file(chess.BLACK, sq) for sq in range(64)],
+    [_front_file(chess.WHITE, sq) for sq in range(64)],
+]
+_ADJACENT_FILES = [
+    (chess.BB_FILES[f - 1] if f > 0 else 0) | (chess.BB_FILES[f + 1] if f < 7 else 0)
+    for f in range(8)
+]
+
+
+def _pawn_structure(color: chess.Color, own_pawns: int, enemy_pawns: int) -> tuple[int, int, int]:
+    """Structure de pions d'un camp : (score mg, score eg, bitboard des passes).
+
+    Scores positifs = bon pour `color`. Ne depend que des pions, pas des rois :
+    la partie qui depend des rois est dans `_passed_king_eg`, d'ou le bitboard
+    des pions passes renvoye pour elle.
+    """
+    mg = 0
+    eg = 0
+    passed = 0
+
+    for file_index in range(8):
+        on_file = own_pawns & chess.BB_FILES[file_index]
+        if not on_file:
+            continue
+        count = chess.popcount(on_file)
+        if count > 1:
+            mg -= (count - 1) * DOUBLED_PAWN_MG
+            eg -= (count - 1) * DOUBLED_PAWN_EG
+        if not own_pawns & _ADJACENT_FILES[file_index]:
+            mg -= count * ISOLATED_PAWN_MG
+            eg -= count * ISOLATED_PAWN_EG
+
+    spans = _PASSED_SPAN[color]
+    front_files = _FRONT_FILE[color]
+    bb = own_pawns
+    while bb:
+        lsb = bb & -bb
+        bb ^= lsb
+        square = lsb.bit_length() - 1
+        # Un pion ami devant sur la meme colonne : c'est lui qui est passe, pas
+        # celui-ci, sinon un pion passe double compterait deux fois.
+        if enemy_pawns & spans[square] or own_pawns & front_files[square]:
+            continue
+        rank_index = square >> 3
+        relative_rank = rank_index if color == chess.WHITE else 7 - rank_index
+        mg += PASSED_PAWN_MG[relative_rank]
+        eg += PASSED_PAWN_EG[relative_rank]
+        passed |= lsb
+
+    return mg, eg, passed
+
+
+#: Cache de la structure de pions, indexe par les deux bitboards de pions.
+#: Elle ne change qu'aux coups de pion et aux captures de pion : d'un noeud a
+#: l'autre de la recherche, on retombe presque toujours sur une entree connue.
+#: Valeur : (mg, eg, pions passes blancs, pions passes noirs), mg/eg du point de
+#: vue des Blancs. Partage entre recherches et threads sans verrou : une entree
+#: ne depend que de sa cle, donc une course ne coute au pire qu'un recalcul.
+_pawn_cache: dict[tuple[int, int], tuple[int, int, int, int]] = {}
+#: Au-dela, on vide tout plutot que de gerer une eviction : c'est plus simple,
+#: et le cache se reremplit en quelques milliers de noeuds.
+_PAWN_CACHE_MAX = 200_000
+
+
+def _pawn_terms(white_pawns: int, black_pawns: int) -> tuple[int, int, int, int]:
+    key = (white_pawns, black_pawns)
+    entry = _pawn_cache.get(key)
+    if entry is None:
+        w_mg, w_eg, w_passed = _pawn_structure(chess.WHITE, white_pawns, black_pawns)
+        b_mg, b_eg, b_passed = _pawn_structure(chess.BLACK, black_pawns, white_pawns)
+        entry = (w_mg - b_mg, w_eg - b_eg, w_passed, b_passed)
+        if len(_pawn_cache) >= _PAWN_CACHE_MAX:
+            _pawn_cache.clear()
+        _pawn_cache[key] = entry
+    return entry
+
+
+def _passed_king_eg(color: chess.Color, passed: int, own_king: int, enemy_king: int) -> int:
+    """Bonus de finale selon la course des rois vers les pions passes de `color`.
+
+    On mesure la distance a la case juste devant le pion (celle ou le roi
+    adverse doit se poster pour le bloquer), ponderee par l'avance du pion.
+    """
+    bonus = 0
+    step = 8 if color == chess.WHITE else -8
+    while passed:
+        lsb = passed & -passed
+        passed ^= lsb
+        square = lsb.bit_length() - 1
+        rank_index = square >> 3
+        relative_rank = rank_index if color == chess.WHITE else 7 - rank_index
+        weight = _PASSED_KING_WEIGHT[relative_rank]
+        if not weight:
+            continue
+        block = square + step
+        bonus += weight * (
+            PASSED_ENEMY_KING_DIST_EG * chess.square_distance(enemy_king, block)
+            - PASSED_OWN_KING_DIST_EG * chess.square_distance(own_king, block)
+        )
+    return bonus
+
+
 def _king_danger_mg(
     color: chess.Color, king_square: int, own_pawns: int, enemy_pawns: int
 ) -> int:
@@ -296,6 +451,16 @@ def evaluate(board: chess.Board) -> int:
     black_pawns = board.pawns & board.occupied_co[chess.BLACK]
     mg -= _king_danger_mg(chess.WHITE, white_king, white_pawns, black_pawns)
     mg += _king_danger_mg(chess.BLACK, black_king, black_pawns, white_pawns)
+
+    # Structure de pions. La course des rois n'entre que dans le score de
+    # finale : en milieu de partie le roi n'a rien a faire pres des pions.
+    pawn_mg, pawn_eg, w_passed, b_passed = _pawn_terms(white_pawns, black_pawns)
+    mg += pawn_mg
+    eg += pawn_eg
+    if w_passed:
+        eg += _passed_king_eg(chess.WHITE, w_passed, white_king, black_king)
+    if b_passed:
+        eg -= _passed_king_eg(chess.BLACK, b_passed, black_king, white_king)
 
     # La paire de fous vaut plus que la somme de ses parties, surtout en finale.
     if bishops[chess.WHITE] >= 2:

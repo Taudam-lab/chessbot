@@ -17,7 +17,7 @@ Le moteur repose sur [`python-chess`](https://python-chess.readthedocs.io/) pour
 - recherche de quiescence, avec delta pruning ;
 - null move pruning et Late Move Reductions.
 
-**Évaluation** (`app/bots/evaluation.py`) : valeur matérielle + tables pièce/case (« Simplified Evaluation Function »), avec interpolation milieu de partie / finale selon le matériel restant, et un terme de sécurité du roi (abri de pions, colonnes ouvertes). Le score est toujours du point de vue du camp au trait.
+**Évaluation** (`app/bots/evaluation.py`) : valeur matérielle + tables pièce/case (« Simplified Evaluation Function »), avec interpolation milieu de partie / finale selon le matériel restant, un terme de sécurité du roi (abri de pions, colonnes ouvertes) et un terme de structure de pions (pions passés avec bonus par rangée et, en finale, selon la distance des rois ; pions doublés et isolés, mis en cache par structure de pions). Le score est toujours du point de vue du camp au trait.
 
 L'évaluation est isolée de la recherche : `MinimaxBot.evaluate_fn` est injectable, ce qui permet de comparer une autre évaluation (par exemple un réseau appris) sans dupliquer l'alpha-bêta.
 
