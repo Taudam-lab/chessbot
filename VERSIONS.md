@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **20/09/2026**.
+État au **29/11/2026**.
 
 ## Résumé
 
@@ -11,6 +11,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 |---|---|---|---|---|
 | `v1-uci-launch` | 16/09/2026 (tag 19:47) | Première version : moteur alpha-beta en CPython, évaluation classique, 0,5 vCPU. Le 19/09, le conteneur passe à 1 vCPU sans changer le code | 297 | 33,7 % (84 V / 32 N / 181 D) |
 | `v2-pypy-warmup` | 20/09/2026 (image `v5`, tag 15:43) | Moteur sous PyPy, chauffe du JIT, gestion de l'incrément, `move_overhead` 2000 → 1000 ms | 6 | 83,3 % (5 V / 0 N / 1 D) |
+| `v3-pions-captures` | 29/11/2026 (image `v8` sur GCP, tag 22:34) | Structure de pions dans l'évaluation, générateur de captures maison pour la quiescence | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -18,7 +19,23 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 Classements Lichess relevés le 20/09/2026 : **bullet 1879** (±45, 84 parties), **blitz 1786** (±46, 73 parties,
 1782 juste avant les premières parties de la v2). Rapide et classique : pas de partie jouée.
 
+Les images déployées entre la v2 et la v3 (jusqu'à `v7`, première image sur GCP le 27/11) n'ont pas reçu de tag :
+leurs parties sont comptées dans `v2-pypy-warmup`, dont le score mélange donc plusieurs versions du moteur.
+
 ## Infrastructure
+
+**Depuis le 27/11/2026, le bot tourne sur GCP Compute Engine** : projet `taudambot-chess`, VM `chessbot-lichess-bot`
+(e2-medium, europe-west1-b, Container-Optimized OS). L'image est construite par Cloud Build
+(`lichess-bot-service/gcp/cloudbuild.yaml`) ; au démarrage, la VM lit le token Lichess dans Secret Manager et lance
+l'image indiquée par la métadonnée `chessbot-image` (`lichess-bot-service/gcp/startup.sh`). L'abonnement Azure
+ci-dessous a disparu le 23/11/2026.
+
+| Date | Image | Changement |
+|---|---|---|
+| 27/11 | `v7` (commit `cae88e5`) | Premier déploiement sur GCP |
+| 29/11 | `v8` (commit `551db83`) | Version `v3-pions-captures` |
+
+Historique Azure (jusqu'au 23/11/2026) :
 
 - Azure Container Apps, groupe de ressources `rg-chessbot`, région France Central, profil Consumption.
 - Conteneur `chessbot-lichess-bot`, un seul réplica en permanence (il doit rester connecté à Lichess).
@@ -99,6 +116,41 @@ Avant tout futur déploiement, on vérifie l'API Lichess (`users/status?ids=Taud
 
 Les parties jouées sur `v5` entre le déploiement (15:35) et le tag (15:43) sont aussi comptées en v1.
 
+## v3 — `v3-pions-captures`
+
+Image `chessbot-lichess-bot:v8`, deux changements du moteur depuis la `v7` :
+
+1. **Structure de pions dans l'évaluation** (`app/bots/evaluation.py`, commit `20f5c26`) : pions passés (bonus selon
+   la rangée, et en finale selon la distance des rois), pions doublés et isolés, avec un cache indexé par les
+   bitboards de pions.
+2. **Générateur de captures maison pour la quiescence** (`_legal_captures` dans `app/bots/minimax.py`, commit
+   `551db83`). `generate_legal_captures` de python-chess repasse par la génération complète : le nouveau
+   générateur calcule les prises de pions par décalage de bits et lit les attaques des pièces dans les tables, avec
+   le même test de légalité. `python -m tools.check_captures` vérifie qu'il produit exactement les mêmes coups
+   (221 000 positions sous PyPy) : à relancer après toute mise à jour de python-chess.
+
+### Mesures du générateur (PyPy, Docker Desktop en local)
+
+- Génération des captures : 8,2 → 3,2 µs par nœud de quiescence qui génère.
+- Recherche à profondeur fixe : 9 à 17 % plus rapide selon les passes, même coup choisi sur les 7 positions de test.
+  Le gain vient du milieu de partie ; il est à peu près nul en finale de pions.
+- Arène, 0,25 s par coup, 200 parties contre la même version avec l'ancien générateur : 95 V / 29 N / 76 D, soit
+  **+33 Elo [−11 ; +79]**. Un gain de vitesse de cet ordre vaut plutôt 10 à 20 Elo : le chiffre est sans doute
+  gonflé par le hasard, mais il n'y a pas de régression.
+
+La structure de pions n'a pas été mesurée seule dans l'arène avant ce déploiement.
+
+### Ce que les mesures ont montré en chemin
+
+Sous PyPy, `evaluate()` ne pèse que 4 à 16 % du temps de recherche : l'alléger ne ferait presque rien gagner. Le
+temps passe surtout dans python-chess (`push`/`pop`, génération des coups) et dans le tri des coups. Sous PyPy, un
+entier de 64 bits dont le bit 63 est à 1 (case h8 occupée) devient un grand entier lent : avec une pièce en h8, le
+parcours des bitboards est environ 7 fois plus lent.
+
+En 10+0.1 dans l'arène, avec 6 parties PyPy en parallèle dans Docker Desktop, presque toutes les parties se
+terminaient au temps, des deux côtés. C'est peut-être la machine surchargée, mais c'est à vérifier sur Lichess
+en bullet.
+
 ## Expérience non déployée : le NNUE
 
 Un réseau HalfKP (128×2-32-32, PyTorch) entraîné sur 1,5 million de positions de la base d'évaluations Lichess
@@ -142,6 +194,10 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 
 ## À faire
 
+- Accumuler des parties en v3 et vérifier en bullet que la pendule ne se vide pas (voir les défaites au temps de
+  l'arène en 10+0.1).
+- Delta pruning global en quiescence (couper avant même de générer les captures quand prendre la dame ne suffit
+  pas à remonter jusqu'à alpha), puis tri des coups moins coûteux (`_move_score`).
 - Attendre assez de parties en v2 pour comparer à la v1, ou découper le score par cadence et par classement de
   l'adversaire.
 - Déployer et mesurer le livre d'ouvertures (voir ci-dessus).
