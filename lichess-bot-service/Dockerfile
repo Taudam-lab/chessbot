@@ -3,8 +3,9 @@
 # -march=x86-64-v2 : instructions POPCNT et SSE4.2, presentes sur toutes les
 # machines GCP actuelles, sans dependre du processeur de la machine de build
 # (-march=native pourrait produire une instruction inconnue de la VM).
-# libstdc++ et libgcc sont liees en statique ; la glibc reste dynamique, et
-# l'image finale repose sur la meme Debian (bookworm) que celle-ci.
+# libstdc++ et libgcc sont liees en statique ; la glibc reste dynamique. On
+# compile sous bookworm alors que python:3.11-slim est en trixie : c'est le
+# bon sens, un programme lie a une glibc ancienne tourne sur une plus recente.
 FROM debian:bookworm-slim AS engine
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ make \
