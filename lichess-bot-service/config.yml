@@ -5,15 +5,13 @@ url: "https://lichess.org/"
 
 engine:
   dir: "./engines/"
-  name: "chessbot-uci"
+  name: "taudambot"                # moteur C++ (engine/), compile dans le Dockerfile
   protocol: "uci"
-  ponder: false                    # uci.py ignore setoption/ponderhit, pas de reflexion sur le temps adverse.
+  ponder: false                    # pas de reflexion sur le temps adverse (ponderhit ignore).
 
   # Livre Polyglot genere par tools/build_book.py (une trentaine de lignes de
-  # theorie ecrites a la main, cf. VERSIONS.md). Objectif : eviter que les
-  # premiers coups soient joues par la recherche pendant que le JIT PyPy est
-  # encore froid (app/uci.py chauffe le JIT en tache de fond entre les coups,
-  # mais rien ne chauffe avant le tout premier `go` d'une partie).
+  # theorie ecrites a la main, cf. VERSIONS.md) : il varie les ouvertures et
+  # epargne la recherche sur les premiers coups.
   polyglot:
     enabled: true
     book:
@@ -46,9 +44,9 @@ engine:
     gaviota:
       enabled: false
 
-  # uci.py ne declare aucune option UCI (pas de "option name ..." en reponse
-  # a "uci"), donc uci_options doit rester vide : chess.engine refuse tout
-  # setoption vers une option que l'engine n'a pas annoncee.
+  # Le moteur annonce une seule option, Hash (16 Mo par defaut). La table est
+  # videe a chaque coup : une table plus grande couterait plus cher a vider
+  # qu'elle ne rapporterait en bullet. uci_options reste donc vide.
 
   silence_stderr: false
 
