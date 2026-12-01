@@ -408,37 +408,85 @@ def _king_danger_mg(
     return penalty
 
 
+#: Les 63 premieres cases (a1 a g8) : tout sauf h8. Voir `_psq_sum`.
+_LOW63 = (1 << 63) - 1
+
+# Tables piece/case et poids de phase, sortis des dictionnaires une fois pour
+# toutes : `evaluate` les lit sans indexation intermediaire.
+_W_PAWN, _W_KNIGHT, _W_BISHOP, _W_ROOK, _W_QUEEN = (_COMMON[chess.WHITE][pt] for pt in _NON_KING)
+_B_PAWN, _B_KNIGHT, _B_BISHOP, _B_ROOK, _B_QUEEN = (_COMMON[chess.BLACK][pt] for pt in _NON_KING)
+_PHASE_PAWN, _PHASE_KNIGHT, _PHASE_BISHOP, _PHASE_ROOK, _PHASE_QUEEN = (
+    _PHASE_WEIGHTS[pt] for pt in _NON_KING
+)
+
+
+def _psq_sum(bb: int, table: list[int]) -> int:
+    """Somme de `table` sur les cases de `bb`.
+
+    Sous PyPy, un entier dont le bit 63 (la case h8) est a 1 depasse l'entier
+    machine signe : il devient un grand entier, alloue a chaque operation. Avec
+    une piece en h8, parcourir le bitboard bit par bit devient environ 7 fois
+    plus lent. On compte donc h8 a part et on parcourt le reste, qui tient sur
+    63 bits. Les bitboards sont parcourus a la main plutot qu'avec
+    `chess.scan_forward`, dont le cout d'appel de generateur dominait le profil.
+    """
+    total = 0
+    if bb >> 63:
+        total = table[63]
+        bb &= _LOW63
+    while bb:
+        lsb = bb & -bb
+        total += table[lsb.bit_length() - 1]
+        bb ^= lsb
+    return total
+
+
 def evaluate(board: chess.Board) -> int:
     """Score de la position en centipions, du point de vue du camp au trait.
 
     Positif = le camp au trait est mieux. C'est la convention attendue par le
     negamax : elle evite d'avoir a manipuler un signe a chaque niveau.
 
-    Fonction la plus chaude du moteur (appelee a chaque feuille) : les bitboards
-    sont parcourus a la main plutot qu'avec `chess.scan_forward`, dont le cout
-    d'appel de generateur dominait le profil.
+    Fonction la plus chaude du moteur (appelee a chaque feuille). Les bitboards
+    sont lus une seule fois, directement dans les attributs du plateau :
+    `board.pieces_mask` (un appel de methode et une chaine de tests par type de
+    piece) coutait a lui seul pres d'un tiers de l'evaluation sous PyPy.
+    `tools/check_evaluate.py` verifie que les scores ne changent pas.
     """
-    common = 0
-    phase = 0
-    bishops = [0, 0]
+    white = board.occupied_co[chess.WHITE]
+    black = board.occupied_co[chess.BLACK]
+    pawns = board.pawns
+    knights = board.knights
+    bishops = board.bishops
+    rooks = board.rooks
+    queens = board.queens
+    white_pawns = pawns & white
+    black_pawns = pawns & black
+    white_bishops = bishops & white
+    black_bishops = bishops & black
 
-    for color in (chess.WHITE, chess.BLACK):
-        tables = _COMMON[color]
-        for piece_type in _NON_KING:
-            bb = board.pieces_mask(piece_type, color)
-            if not bb:
-                continue
-            table = tables[piece_type]
-            weight = _PHASE_WEIGHTS[piece_type]
-            count = 0
-            while bb:
-                lsb = bb & -bb
-                common += table[lsb.bit_length() - 1]
-                bb ^= lsb
-                count += 1
-            phase += weight * count
-            if piece_type == chess.BISHOP:
-                bishops[color] = count
+    # Materiel et tables piece/case ; les tables noires sont deja negatives.
+    common = (
+        _psq_sum(white_pawns, _W_PAWN)
+        + _psq_sum(knights & white, _W_KNIGHT)
+        + _psq_sum(white_bishops, _W_BISHOP)
+        + _psq_sum(rooks & white, _W_ROOK)
+        + _psq_sum(queens & white, _W_QUEEN)
+        + _psq_sum(black_pawns, _B_PAWN)
+        + _psq_sum(knights & black, _B_KNIGHT)
+        + _psq_sum(black_bishops, _B_BISHOP)
+        + _psq_sum(rooks & black, _B_ROOK)
+        + _psq_sum(queens & black, _B_QUEEN)
+    )
+    # La phase compte les pieces des deux camps : un popcount par type suffit.
+    popcount = chess.popcount
+    phase = (
+        _PHASE_PAWN * popcount(pawns)
+        + _PHASE_KNIGHT * popcount(knights)
+        + _PHASE_BISHOP * popcount(bishops)
+        + _PHASE_ROOK * popcount(rooks)
+        + _PHASE_QUEEN * popcount(queens)
+    )
 
     white_king = board.king(chess.WHITE)
     black_king = board.king(chess.BLACK)
@@ -447,8 +495,6 @@ def evaluate(board: chess.Board) -> int:
 
     # Securite du roi : uniquement sur le score de milieu de partie, pour que
     # l'interpolation par la phase la neutralise en finale.
-    white_pawns = board.pawns & board.occupied_co[chess.WHITE]
-    black_pawns = board.pawns & board.occupied_co[chess.BLACK]
     mg -= _king_danger_mg(chess.WHITE, white_king, white_pawns, black_pawns)
     mg += _king_danger_mg(chess.BLACK, black_king, black_pawns, white_pawns)
 
@@ -463,10 +509,10 @@ def evaluate(board: chess.Board) -> int:
         eg -= _passed_king_eg(chess.BLACK, b_passed, black_king, white_king)
 
     # La paire de fous vaut plus que la somme de ses parties, surtout en finale.
-    if bishops[chess.WHITE] >= 2:
+    if popcount(white_bishops) >= 2:
         mg += BISHOP_PAIR_MG
         eg += BISHOP_PAIR_EG
-    if bishops[chess.BLACK] >= 2:
+    if popcount(black_bishops) >= 2:
         mg -= BISHOP_PAIR_MG
         eg -= BISHOP_PAIR_EG
 
