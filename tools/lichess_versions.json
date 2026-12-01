@@ -10,5 +10,9 @@
   {
     "version": "v3-pions-captures",
     "since": "2026-11-29T22:34:05.590113+00:00"
+  },
+  {
+    "version": "v4-moteur-cpp",
+    "since": "2026-12-01T22:23:54.698333+00:00"
   }
 ]

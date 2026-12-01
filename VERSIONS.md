@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **29/11/2026**.
+État au **01/12/2026**.
 
 ## Résumé
 
@@ -12,6 +12,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v1-uci-launch` | 16/09/2026 (tag 19:47) | Première version : moteur alpha-beta en CPython, évaluation classique, 0,5 vCPU. Le 19/09, le conteneur passe à 1 vCPU sans changer le code | 297 | 33,7 % (84 V / 32 N / 181 D) |
 | `v2-pypy-warmup` | 20/09/2026 (image `v5`, tag 15:43) | Moteur sous PyPy, chauffe du JIT, gestion de l'incrément, `move_overhead` 2000 → 1000 ms | 6 | 83,3 % (5 V / 0 N / 1 D) |
 | `v3-pions-captures` | 29/11/2026 (image `v8` sur GCP, tag 22:34) | Structure de pions dans l'évaluation, générateur de captures maison pour la quiescence | – | – |
+| `v4-moteur-cpp` | 01/12/2026 (image `v9` sur GCP, tag 22:23) | Moteur réécrit en C++ (`engine/`), même algorithme que la v3, environ 30 fois plus rapide | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -34,6 +35,7 @@ ci-dessous a disparu le 23/11/2026.
 |---|---|---|
 | 27/11 | `v7` (commit `cae88e5`) | Premier déploiement sur GCP |
 | 29/11 | `v8` (commit `551db83`) | Version `v3-pions-captures` |
+| 01/12 | `v9` (commit `eab0f4d`) | Version `v4-moteur-cpp` : moteur C++, PyPy retiré de l'image |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -151,6 +153,35 @@ En 10+0.1 dans l'arène, avec 6 parties PyPy en parallèle dans Docker Desktop, 
 terminaient au temps, des deux côtés. C'est peut-être la machine surchargée, mais c'est à vérifier sur Lichess
 en bullet.
 
+## v4 — `v4-moteur-cpp`
+
+Image `chessbot-lichess-bot:v9`. Le moteur Python (`app/uci.py` sous PyPy) est remplacé par un moteur C++
+(`engine/`, voir `engine/README.md`) qui reprend **le même algorithme et la même évaluation que la v3** :
+seule la vitesse change. Le Dockerfile le compile en 64 bits (x86-64-v2) et lance la suite perft pendant la
+construction ; lichess-bot lance l'exécutable `taudambot`.
+
+### Vérifications
+
+- Génération des coups : perft exact sur les 6 positions de référence jusqu'à la profondeur 5, identique à
+  python-chess sur 9 617 positions de parties aléatoires (`tools/check_perft.py`).
+- Évaluation identique au centipion près sur 83 284 positions ; constantes générées depuis `evaluation.py` par
+  `tools/export_eval_params.py` (`tools/check_engine.py`).
+- Recherche fidèle à la version Python : à profondeur 5, même coup sur 6 positions sur 7, presque le même nombre
+  de nœuds. Mats trouvés à la même distance.
+- Protocole UCI testé avec le client de python-chess (`tools/check_uci.py`), y compris `stop` et `isready`
+  pendant la recherche ; essai dans l'image v9 elle-même avant le déploiement.
+
+### Mesures
+
+| | Version Python (v3) | Moteur C++ (v4) |
+|---|---|---|
+| Vitesse de recherche | 50 000 à 80 000 nœuds/s (PyPy) | 2,3 millions (32 bits, local) à 2,9 millions (64 bits, image v9) |
+| Profondeur en 1,5 s | 6 à 7 | 9 à 16 |
+
+Arène, 40 parties en 30+0.3 avec les ouvertures du livre, moteur C++ contre la version Python (sous CPython,
+environ deux fois plus lente que sous PyPy) : **38 V / 1 N / 1 D, 96,2 %**, au moins +400 Elo. Sur Lichess,
+face à des adversaires variés, on attend plutôt +200 à +400 Elo : à vérifier sur au moins 100 parties.
+
 ## Expérience non déployée : le NNUE
 
 Un réseau HalfKP (128×2-32-32, PyTorch) entraîné sur 1,5 million de positions de la base d'évaluations Lichess
@@ -194,6 +225,10 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 
 ## À faire
 
+- Suivre la v4 sur Lichess (score, défaites au temps en bullet) ; `move_overhead` (1 000 ms) pourra sans doute
+  baisser, le moteur démarrant désormais instantanément.
+- Prochaines améliorations du moteur C++ : table de transposition conservée d'un coup à l'autre, élagages
+  (reverse futility, late move pruning, fenêtres d'aspiration), à valider dans l'arène contre la v4.
 - Accumuler des parties en v3 et vérifier en bullet que la pendule ne se vide pas (voir les défaites au temps de
   l'arène en 10+0.1).
 - Delta pruning global en quiescence (couper avant même de générer les captures quand prendre la dame ne suffit
