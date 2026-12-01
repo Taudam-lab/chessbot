@@ -56,6 +56,13 @@ _NULL_MOVE_MIN_DEPTH = _NULL_MOVE_REDUCTION + 2
 _LMR_MIN_MOVE = 3
 _LMR_DEEP_MOVE = 6
 
+# Reverse futility pruning : pres des feuilles, une position deja tres
+# au-dessus de beta le restera, l'adversaire n'ayant plus le temps de la
+# renverser. La marge par demi-coup restant couvre les menaces tactiques que
+# l'evaluation statique ne voit pas. Profondeur maximale 0 = desactive.
+_RFP_MAX_DEPTH = 0
+_RFP_MARGIN = 120
+
 # Ordre de grandeur des scores de tri. L'historique est plafonne sous les
 # killers pour ne jamais passer devant eux.
 _TT_MOVE_SCORE = 1_000_000
@@ -458,6 +465,19 @@ class _Search:
             return self.evaluate_fn(board)
 
         in_check = board.is_check()
+
+        # Reverse futility pruning. Jamais en echec (la position est instable),
+        # jamais dans un noeud de la variante principale (fenetre ouverte : une
+        # erreur y remonterait jusqu'a la racine), jamais pres d'un score de mat.
+        if (
+            depth <= _RFP_MAX_DEPTH
+            and not in_check
+            and beta - alpha == 1
+            and abs(beta) < MATE_THRESHOLD
+        ):
+            static_eval = self.evaluate_fn(board)
+            if static_eval - _RFP_MARGIN * depth >= beta:
+                return static_eval
 
         # Null move : on cede le trait. Interdit en echec (illegal), et desactive
         # quand le camp au trait n'a plus que des pions, car en zugzwang passer
