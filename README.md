@@ -80,6 +80,7 @@ Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
 | `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
 | `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
 | `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur), à partir de parties de la [Lichess Elite Database](https://database.nikonoel.fr/) (`--pgn data/elite/*.pgn`, options `--min-games`, `--min-share`, `--max-score-drop`, `--max-plies`) ; sans `--pgn`, à partir des lignes écrites à la main qui servent d'ouvertures à `arena` et `selfplay` |
+| `gcp_arena.sh` | joue un match `arena` sur une VM Spot GCP éphémère (c2d-highcpu-16 : 8 cœurs, ~0,10 $/h), supprimée à la fin : `cpp` = moteur au commit `--ref` (HEAD), `cpp-dev` = moteur de l'arbre de travail (`bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp --tc 60+1 --openings --games 400`, journal dans `data/`) |
 
 Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn` (et donc `numpy`, `scipy`), `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
 
