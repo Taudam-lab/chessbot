@@ -212,7 +212,8 @@ sur les 400 dernières parties de Taudambot, il ne fournissait que 2,2 coups en 
 et 28 parties sortaient du livre dès le premier coup. Ces lignes restent les ouvertures de
 départ de `arena` et `selfplay`.
 
-**Livre actuel (pas encore déployé)** : construit à partir de la
+**Livre actuel (déployé le 2026-12-02 à 22:14 UTC, image v10, tag `v4-livre-elite`)** : image construite
+depuis le commit `a26c8aa`, donc moteur v4 inchangé, seul le livre change. Construit à partir de la
 [Lichess Elite Database](https://database.nikonoel.fr/) (parties 2500+ contre 2300+, sans
 bullet), mois de septembre à novembre 2025, soit 847 357 parties téléchargées dans
 `data/elite/` :
@@ -236,8 +237,14 @@ Résultat : 13 129 coups sur 9 522 positions (210 Ko). Toutes les entrées sont 
 (vérifié en parcourant les 9 114 positions atteignables par les coups du livre). Sur les
 400 dernières parties de Taudambot, le bot aurait trouvé 4,0 coups en moyenne dans le livre
 (médiane 4, aucune partie hors livre au premier coup). Ce chiffre est un peu flatteur, car
-ces parties ont été jouées avec l'ancien livre, qui suivait les lignes principales. Effet sur
-le score à mesurer sur Lichess après déploiement.
+ces parties ont été jouées avec l'ancien livre, qui suivait les lignes principales.
+
+Arène (`--book-a`, qui imite lichess-bot), 200 parties en 60+1 depuis la position initiale, moteur C++
+de la v4 avec ce livre contre le même moteur sans livre, sur le portable (6 parties en parallèle sur
+4 cœurs) : **+98 −57 =45, 60,2 %, +72 Elo [95 % : +30 à +117]**, aucune défaite au temps. Avec les
+Blancs, +54 −25 =21 ; avec les Noirs, +44 −32 =24. Le gain mêle la qualité des coups d'ouverture et
+le temps gagné à la pendule (un coup du livre ne coûte rien). Reste à mesurer contre l'ancien livre,
+qui est la vraie référence en production.
 
 ## Suivre les résultats
 
@@ -261,7 +268,8 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
   pas à remonter jusqu'à alpha), puis tri des coups moins coûteux (`_move_score`).
 - Attendre assez de parties en v2 pour comparer à la v1, ou découper le score par cadence et par classement de
   l'adversaire.
-- Déployer le livre construit sur la Lichess Elite Database et mesurer son effet (voir ci-dessus).
+- Mesurer l'effet du livre Elite sur Lichess (`lichess_stats stats Taudambot`, version `v4-livre-elite`), et dans
+  l'arène contre l'ancien livre.
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
 - NNUE : essai de la correction résiduelle (Stockfish − `evaluate()`), sans intention de déployer avant qu'il
   gagne en arène.
