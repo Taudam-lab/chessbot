@@ -6,3 +6,5 @@ __pycache__/
 .env
 .streamlit/
 docker-compose.yml
+engine/build/
+data/

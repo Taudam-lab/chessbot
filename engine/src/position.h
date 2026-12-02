@@ -1,0 +1,121 @@
+// Position : plateau en bitboards, coups joues et annules, hachage Zobrist.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "bitboard.h"
+
+namespace chess {
+
+// Un coup tient sur 16 bits : case de depart (6 bits), case d'arrivee
+// (6 bits) et un drapeau (4 bits) qui dit de quel genre de coup il s'agit.
+using Move = std::uint16_t;
+
+enum MoveFlag : int {
+    QUIET = 0,
+    DOUBLE_PUSH = 1,
+    KING_CASTLE = 2,
+    QUEEN_CASTLE = 3,
+    CAPTURE = 4,
+    EN_PASSANT = 5,
+    // Promotions : 8 + (piece - CAVALIER), plus 4 si le coup prend.
+    PROMOTION = 8,
+    PROMOTION_CAPTURE = 12,
+};
+
+constexpr Move NO_MOVE = 0;
+
+inline Move encode_move(int from, int to, int flag) { return Move(from | (to << 6) | (flag << 12)); }
+inline int move_from(Move m) { return m & 63; }
+inline int move_to(Move m) { return (m >> 6) & 63; }
+inline int move_flag(Move m) { return m >> 12; }
+inline bool is_capture(Move m) { return (move_flag(m) & CAPTURE) != 0; }
+inline bool is_promotion(Move m) { return (move_flag(m) & PROMOTION) != 0; }
+inline PieceType promotion_type(Move m) { return PieceType(KNIGHT + (move_flag(m) & 3)); }
+inline bool is_castling(Move m) { return move_flag(m) == KING_CASTLE || move_flag(m) == QUEEN_CASTLE; }
+
+// Notation UCI : « e2e4 », « e7e8q ».
+std::string move_to_uci(Move m);
+std::string square_name(int sq);
+
+// Droits de roque, un bit chacun.
+enum CastlingRight : int { WHITE_OO = 1, WHITE_OOO = 2, BLACK_OO = 4, BLACK_OOO = 8 };
+
+class Position {
+public:
+    Position();
+
+    // Leve std::invalid_argument si la FEN est mal formee.
+    void set_fen(const std::string& fen);
+    std::string fen() const;
+
+    // Joue un coup pseudo-legal. Il peut laisser le roi en echec : c'est a
+    // l'appelant de verifier `was_legal()` juste apres, puis d'annuler.
+    void make_move(Move m);
+    void unmake_move(Move m);
+
+    // Coup nul : on passe son tour (null move pruning). Jamais en echec.
+    void make_null_move();
+    void unmake_null_move();
+
+    // La position actuelle est-elle deja apparue depuis le dernier coup
+    // irreversible ? (equivalent de python-chess `is_repetition(2)`).
+    bool is_repetition() const;
+    // Regles de python-chess `is_insufficient_material()` : aucun des deux
+    // camps ne peut mater, quelle que soit la suite.
+    bool is_insufficient_material() const;
+    // Le camp au trait a-t-il autre chose que des pions (et son roi) ?
+    bool has_non_pawn_material() const {
+        Color c = side_;
+        return (pieces_[c][KNIGHT] | pieces_[c][BISHOP] | pieces_[c][ROOK] | pieces_[c][QUEEN]) != 0;
+    }
+    int halfmove_clock() const { return halfmove_clock_; }
+
+    // Vrai si le camp qui vient de jouer n'a pas laisse son roi en echec.
+    bool was_legal() const { return !is_attacked(king_square(~side_), side_); }
+    bool in_check() const { return is_attacked(king_square(side_), ~side_); }
+    bool is_attacked(int sq, Color by) const;
+
+    Color side_to_move() const { return side_; }
+    Bitboard pieces(Color c, PieceType pt) const { return pieces_[c][pt]; }
+    Bitboard pieces(Color c) const { return occupied_[c]; }
+    Bitboard occupied() const { return occupied_[WHITE] | occupied_[BLACK]; }
+    int piece_on(int sq) const { return board_[sq]; }
+    int king_square(Color c) const { return lsb(pieces_[c][KING]); }
+    int castling_rights() const { return castling_; }
+    int en_passant_square() const { return en_passant_; }
+
+    // Cle Zobrist, tenue a jour coup par coup. `compute_key` la recalcule de
+    // zero : sert a verifier la mise a jour incrementale.
+    std::uint64_t key() const { return key_; }
+    std::uint64_t compute_key() const;
+
+private:
+    struct Undo {
+        int captured;
+        int castling;
+        int en_passant;
+        int halfmove_clock;
+        std::uint64_t key;
+    };
+
+    bool has_insufficient_material(Color c) const;
+    void put_piece(int piece, int sq);
+    void remove_piece(int sq);
+    void move_piece(int from, int to);
+
+    Bitboard pieces_[2][6];
+    Bitboard occupied_[2];
+    int board_[64];
+    Color side_;
+    int castling_;
+    int en_passant_;
+    int halfmove_clock_;
+    int fullmove_number_;
+    std::uint64_t key_;
+    std::vector<Undo> history_;
+};
+
+}  // namespace chess

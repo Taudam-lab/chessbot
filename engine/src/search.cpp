@@ -1,0 +1,461 @@
+#include "search.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <limits>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "eval.h"
+#include "movegen.h"
+
+namespace chess {
+
+namespace {
+
+// Bornes stockees dans la table de transposition.
+enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
+
+constexpr int NULL_MOVE_REDUCTION = 2;
+// La recherche reduite doit garder au moins un demi-coup reel, sinon un
+// sacrifice gagnant passerait pour une catastrophe.
+constexpr int NULL_MOVE_MIN_DEPTH = NULL_MOVE_REDUCTION + 2;
+constexpr int LMR_MIN_MOVE = 3;
+constexpr int LMR_DEEP_MOVE = 6;
+
+constexpr int TT_MOVE_SCORE = 1000000;
+constexpr int CAPTURE_SCORE = 100000;
+constexpr int PROMOTION_SCORE = 90000;
+constexpr int KILLER_SCORES[2] = {80000, 79000};
+constexpr int HISTORY_CAP = 70000;  // sous les killers
+constexpr int DELTA_MARGIN = 200;
+
+// Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
+constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
+
+// Gestion du temps (memes valeurs que minimax.py, sauf NEW_DEPTH_SHARE).
+constexpr double INCREMENT_SHARE = 0.8;
+constexpr double CLOCK_FRACTION = 1.0 / 30;
+constexpr double HARD_LIMIT_FACTOR = 4.0;
+constexpr double NEXT_DEPTH_COST = 3.0;
+// Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
+// profondeur : elle couterait 2 a 3 fois la precedente et le depasserait.
+constexpr double NEW_DEPTH_SHARE = 0.5;
+constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
+constexpr int SCORE_DROP_MARGIN = 25;
+constexpr double SCORE_DROP_SCALE = 100;
+constexpr double MAX_EXTENSION = 2.5;
+constexpr double MIN_MOVE_MS = 50;
+
+constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
+
+// Facteur applique a la limite souple quand la recherche est instable : le
+// meilleur coup change, ou le score chute.
+double extension_factor(double best_move_changes, int previous_score, int score) {
+    double instability = 1 + BEST_MOVE_CHANGE_WEIGHT * best_move_changes;
+    double drop = double(previous_score - score - SCORE_DROP_MARGIN);
+    double falling = 1 + std::max(drop, 0.0) / SCORE_DROP_SCALE;
+    return std::min(instability * falling, MAX_EXTENSION);
+}
+
+// Un score de mat est stocke relativement au noeud ou il a ete trouve, pour
+// se relire correctement a une autre profondeur.
+int to_tt_score(int score, int ply) {
+    if (score > MATE_THRESHOLD) return score + ply;
+    if (score < -MATE_THRESHOLD) return score - ply;
+    return score;
+}
+
+int from_tt_score(int score, int ply) {
+    if (score > MATE_THRESHOLD) return score - ply;
+    if (score < -MATE_THRESHOLD) return score + ply;
+    return score;
+}
+
+// Horloge monotone en microsecondes. Sous Windows, steady_clock peut n'avancer
+// que toutes les 15,6 ms avec MinGW : on lit directement le compteur haute
+// precision du systeme.
+std::int64_t now_ticks() {
+#if defined(_WIN32)
+    static const std::int64_t frequency = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return std::int64_t(f.QuadPart);
+    }();
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return std::int64_t(counter.QuadPart / frequency * 1000000 + counter.QuadPart % frequency * 1000000 / frequency);
+#else
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+#endif
+}
+
+// Trie `list` par score decroissant ; a score egal, l'ordre d'origine est
+// garde (comme le tri stable de Python).
+void sort_moves(MoveList& list, const int* scores) {
+    int order[256];
+    for (int i = 0; i < list.size; ++i) order[i] = i;
+    std::stable_sort(order, order + list.size, [scores](int a, int b) { return scores[a] > scores[b]; });
+    Move sorted[256];
+    for (int i = 0; i < list.size; ++i) sorted[i] = list.moves[order[i]];
+    std::copy(sorted, sorted + list.size, list.moves);
+}
+
+}  // namespace
+
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms) {
+    double soft = time_budget_ms, hard = time_budget_ms;
+    if (movetime_ms >= 0) {
+        soft = hard = std::min(time_budget_ms, movetime_ms);
+    } else if (ms_left >= 0) {
+        // Une fraction du temps restant, plus l'essentiel de l'increment ;
+        // jamais plus de la moitie du temps restant.
+        double spend = ms_left * CLOCK_FRACTION + INCREMENT_SHARE * increment_ms;
+        hard = std::min(hard, std::max(std::min(spend * HARD_LIMIT_FACTOR, ms_left / 2), MIN_MOVE_MS));
+        soft = std::min(std::max(spend, MIN_MOVE_MS), hard);
+    }
+    SearchLimits limits;
+    limits.soft_ms = soft;
+    limits.hard_ms = hard;
+    return limits;
+}
+
+Searcher::Searcher(int tt_megabytes) {
+    std::size_t entries = 1;
+    std::size_t budget = std::size_t(std::max(tt_megabytes, 1)) * 1024 * 1024 / sizeof(TTEntry);
+    while (entries * 2 <= budget) entries *= 2;
+    tt_.resize(entries);
+    tt_mask_ = entries - 1;
+    rng_state_ = std::uint64_t(now_ticks()) | 1;
+}
+
+std::uint64_t Searcher::next_random() {
+    rng_state_ ^= rng_state_ >> 12;
+    rng_state_ ^= rng_state_ << 25;
+    rng_state_ ^= rng_state_ >> 27;
+    return rng_state_ * 2685821657736338717ULL;
+}
+
+double Searcher::elapsed_ms() const { return (now_ticks() - start_ticks_) / 1000.0; }
+
+void Searcher::check_time() {
+    // Lire l'horloge a chaque noeud couterait cher : on echantillonne.
+    if (!(nodes_ & 1023) && (stop_requested_ || elapsed_ms() >= hard_deadline_ms_)) throw TimeUp();
+}
+
+Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
+    TTEntry& entry = tt_[key & tt_mask_];
+    return entry.key == key ? &entry : nullptr;
+}
+
+bool Searcher::is_draw() const {
+    if (pos_.is_insufficient_material()) return true;
+    if (pos_.halfmove_clock() >= 100) return true;
+    // Il faut au moins 4 demi-coups reversibles pour repeter une position.
+    return pos_.halfmove_clock() >= 4 && pos_.is_repetition();
+}
+
+int Searcher::capture_score(Move m) const {
+    PieceType victim = move_flag(m) == EN_PASSANT ? PAWN : type_of(pos_.piece_on(move_to(m)));
+    PieceType attacker = type_of(pos_.piece_on(move_from(m)));
+    return 10 * MVV_LVA[victim] - MVV_LVA[attacker];
+}
+
+int Searcher::move_score(Move m, Move tt_move, int ply) const {
+    if (tt_move != NO_MOVE && m == tt_move) return TT_MOVE_SCORE;
+    if (is_capture(m)) return CAPTURE_SCORE + capture_score(m);
+    if (is_promotion(m)) return PROMOTION_SCORE + MVV_LVA[promotion_type(m)];
+    if (m == killers_[ply][0]) return KILLER_SCORES[0];
+    if (m == killers_[ply][1]) return KILLER_SCORES[1];
+    return history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+}
+
+void Searcher::record_killer(Move m, int ply) {
+    if (killers_[ply][0] != m) {
+        killers_[ply][1] = killers_[ply][0];
+        killers_[ply][0] = m;
+    }
+}
+
+SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
+                              const std::function<void(const SearchInfo&)>& on_iteration) {
+    start_ticks_ = now_ticks();
+    limits_ = limits;
+    pos_ = root;
+    nodes_ = 0;
+    std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
+    for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
+    for (auto& by_from : history_)
+        for (auto& by_to : by_from)
+            for (int& value : by_to) value = 0;
+
+    SearchResult result;
+    MoveList legal;
+    generate_legal(pos_, legal);
+    if (legal.size == 0) return result;
+    if (legal.size == 1) {
+        result.best = legal.moves[0];
+        return result;
+    }
+
+    const double infinite = std::numeric_limits<double>::infinity();
+    hard_deadline_ms_ = limits.hard_ms > 0 ? limits.hard_ms : infinite;
+    double soft_deadline = limits.soft_ms > 0 ? std::min(limits.soft_ms, hard_deadline_ms_) : hard_deadline_ms_;
+
+    Move best_move = NO_MOVE;
+    double best_move_changes = 0;
+    for (int depth = 1; depth <= limits.max_depth; ++depth) {
+        double iteration_started = elapsed_ms();
+        partial_best_ = NO_MOVE;
+        Move move = NO_MOVE;
+        int score = 0;
+        try {
+            search_root(depth, best_move, move, score);
+        } catch (const TimeUp&) {
+            // Iteration incomplete : les coups deja explores l'ont ete a cette
+            // profondeur et le meilleur precedent passait en premier.
+            if (partial_best_ != NO_MOVE) best_move = partial_best_;
+            break;
+        }
+
+        Move previous_move = best_move;
+        int previous_score = result.score;
+        best_move = move;
+        result.score = score;
+        result.depth = depth;
+        if (on_iteration) {
+            SearchInfo info{depth, score, nodes_, elapsed_ms(), principal_variation(move, depth)};
+            on_iteration(info);
+        }
+
+        // Mat trouve : creuser davantage ne changera rien.
+        if (std::abs(score) > MATE_THRESHOLD) break;
+
+        if (depth > 1) {
+            best_move_changes = best_move_changes / 2 + (move != previous_move ? 1 : 0);
+            result.extension = extension_factor(best_move_changes, previous_score, score);
+        }
+        double now = elapsed_ms();
+        double target = std::min(soft_deadline * result.extension, hard_deadline_ms_);
+        if (now >= target) break;
+        // Avec une pendule, ne pas lancer une profondeur qui finirait loin
+        // apres le budget (avec movetime, on garde tout le temps impose).
+        if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
+        // Une profondeur que la limite dure couperait presque surement
+        // brulerait du temps pour rien (seulement avec deux limites distinctes).
+        if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline_ms_)
+            break;
+    }
+
+    result.best = best_move != NO_MOVE ? best_move : legal.moves[0];
+    result.nodes = nodes_;
+    result.elapsed_ms = elapsed_ms();
+    return result;
+}
+
+void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& best_score) {
+    MoveList moves;
+    generate_legal(pos_, moves);
+
+    // Melange avant le tri stable : les coups juges equivalents gardent un
+    // ordre aleatoire, sinon le bot rejouerait toujours la meme partie.
+    for (int i = moves.size - 1; i > 0; --i) std::swap(moves.moves[i], moves.moves[next_random() % (i + 1)]);
+    int scores[256];
+    for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], previous_best, 0);
+    sort_moves(moves, scores);
+
+    int alpha = -INFINITE_SCORE;
+    best_move = NO_MOVE;
+    best_score = -INFINITE_SCORE;
+    for (int index = 0; index < moves.size; ++index) {
+        Move m = moves.moves[index];
+        pos_.make_move(m);
+        int score;
+        if (index == 0) {
+            score = -negamax(depth - 1, -INFINITE_SCORE, -alpha, 1);
+        } else {
+            // PVS : fenetre nulle d'abord, on ne paie la fenetre pleine que si
+            // le coup bat le meilleur.
+            score = -negamax(depth - 1, -alpha - 1, -alpha, 1);
+            if (score > alpha) score = -negamax(depth - 1, -INFINITE_SCORE, -alpha, 1);
+        }
+        pos_.unmake_move(m);
+
+        if (score > best_score) {
+            best_score = score;
+            best_move = m;
+            partial_best_ = m;
+            if (score > alpha) alpha = score;
+        }
+    }
+}
+
+int Searcher::negamax(int depth, int alpha, int beta, int ply) {
+    ++nodes_;
+    check_time();
+
+    if (is_draw()) return 0;
+    if (ply >= KILLER_SLOTS - 1) return evaluate(pos_);
+
+    const std::uint64_t key = pos_.key();
+    Move tt_move = NO_MOVE;
+    if (const TTEntry* entry = probe(key)) {
+        tt_move = entry->move;
+        if (entry->depth >= depth) {
+            int score = from_tt_score(entry->score, ply);
+            if (entry->flag == EXACT) return score;
+            if (entry->flag == LOWER && score > alpha) alpha = score;
+            else if (entry->flag == UPPER && score < beta) beta = score;
+            if (alpha >= beta) return score;
+        }
+    }
+    // Fige apres l'ajustement par la table : c'est cet alpha-la que le score
+    // final devra depasser pour etre qualifie d'exact.
+    const int alpha_origin = alpha;
+
+    if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
+
+    const bool in_check = pos_.in_check();
+
+    // Null move : on cede le trait. Interdit en echec, et desactive quand le
+    // camp au trait n'a que des pions (zugzwang).
+    if (depth >= NULL_MOVE_MIN_DEPTH && !in_check && ply > 0 && beta < MATE_THRESHOLD &&
+        pos_.has_non_pawn_material()) {
+        pos_.make_null_move();
+        int score = -negamax(depth - 1 - NULL_MOVE_REDUCTION, -beta, -beta + 1, ply + 1);
+        pos_.unmake_null_move();
+        if (score >= beta) return beta;
+    }
+
+    MoveList moves;
+    generate_pseudo_legal(pos_, moves);
+    int scores[256];
+    for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], tt_move, ply);
+    sort_moves(moves, scores);
+
+    int best_score = -INFINITE_SCORE;
+    Move best_move = NO_MOVE;
+    int legal_count = 0;
+    for (int i = 0; i < moves.size; ++i) {
+        Move m = moves.moves[i];
+        const bool capture = is_capture(m);
+        pos_.make_move(m);
+        if (!pos_.was_legal()) {
+            pos_.unmake_move(m);
+            continue;
+        }
+        const int index = legal_count++;
+
+        // Extension d'echec : une sequence forcee ne doit pas etre tronquee.
+        const int extension = (pos_.in_check() && ply < MAX_PLY - 8) ? 1 : 0;
+        const int new_depth = depth - 1 + extension;
+        int score;
+        if (index == 0) {
+            score = -negamax(new_depth, -beta, -alpha, ply + 1);
+        } else {
+            // LMR : un coup calme mal classe est sonde en profondeur reduite.
+            int reduction = 0;
+            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && !capture &&
+                !is_promotion(m))
+                reduction = index < LMR_DEEP_MOVE ? 1 : 2;
+            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1);
+            if (reduction && score > alpha) score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1);
+            if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1);
+        }
+        pos_.unmake_move(m);
+
+        if (score > best_score) {
+            best_score = score;
+            best_move = m;
+        }
+        if (best_score > alpha) alpha = best_score;
+        if (alpha >= beta) {
+            // Coupure par un coup calme : killer et historique.
+            if (!capture && !is_promotion(m)) {
+                record_killer(m, ply);
+                int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+                h = std::min(h + depth * depth, HISTORY_CAP);
+            }
+            break;
+        }
+    }
+
+    // Le mat se mesure en demi-coups : preferer un mat proche, repousser le sien.
+    if (legal_count == 0) return in_check ? -MATE_SCORE + ply : 0;
+
+    std::uint8_t flag = best_score <= alpha_origin ? UPPER : (best_score >= beta ? LOWER : EXACT);
+    TTEntry& slot = tt_[key & tt_mask_];
+    slot = TTEntry{key, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
+    return best_score;
+}
+
+int Searcher::quiescence(int alpha, int beta, int ply) {
+    ++nodes_;
+    check_time();
+
+    const int stand_pat = evaluate(pos_);
+    // On suppose qu'il existe toujours un coup au moins aussi bon que « ne
+    // rien faire » : faux en zugzwang, mais approximation standard.
+    if (stand_pat >= beta) return stand_pat;
+    if (stand_pat > alpha) alpha = stand_pat;
+    if (ply >= MAX_PLY) return stand_pat;
+
+    MoveList captures;
+    generate_captures(pos_, captures);
+    int scores[256];
+    for (int i = 0; i < captures.size; ++i) scores[i] = capture_score(captures.moves[i]);
+    sort_moves(captures, scores);
+
+    int best_score = stand_pat;
+    for (int i = 0; i < captures.size; ++i) {
+        Move m = captures.moves[i];
+        // Delta pruning : meme en empochant la piece prise, ce coup ne
+        // remonte pas jusqu'a alpha.
+        PieceType victim = move_flag(m) == EN_PASSANT ? PAWN : type_of(pos_.piece_on(move_to(m)));
+        int gain = piece_value(victim);
+        if (is_promotion(m)) gain += piece_value(promotion_type(m)) - piece_value(PAWN);
+        if (stand_pat + gain + DELTA_MARGIN < alpha) continue;
+
+        pos_.make_move(m);
+        if (!pos_.was_legal()) {
+            pos_.unmake_move(m);
+            continue;
+        }
+        int score = -quiescence(-beta, -alpha, ply + 1);
+        pos_.unmake_move(m);
+
+        if (score > best_score) best_score = score;
+        if (best_score > alpha) alpha = best_score;
+        if (alpha >= beta) break;
+    }
+    return best_score;
+}
+
+std::vector<Move> Searcher::principal_variation(Move first, int max_length) {
+    // La racine n'est pas dans la table : on part du coup joue, puis on suit
+    // les meilleurs coups stockes, en s'arretant au premier absent ou illegal.
+    std::vector<Move> pv;
+    Move m = first;
+    while (m != NO_MOVE && int(pv.size()) < max_length) {
+        MoveList legal;
+        generate_legal(pos_, legal);
+        if (std::find(legal.begin(), legal.end(), m) == legal.end()) break;
+        pos_.make_move(m);
+        pv.push_back(m);
+        const TTEntry* entry = probe(pos_.key());
+        m = entry ? entry->move : NO_MOVE;
+    }
+    for (auto it = pv.rbegin(); it != pv.rend(); ++it) pos_.unmake_move(*it);
+    return pv;
+}
+
+}  // namespace chess

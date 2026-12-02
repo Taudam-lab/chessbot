@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **20/09/2026**.
+État au **01/12/2026**.
 
 ## Résumé
 
@@ -11,6 +11,8 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 |---|---|---|---|---|
 | `v1-uci-launch` | 16/09/2026 (tag 19:47) | Première version : moteur alpha-beta en CPython, évaluation classique, 0,5 vCPU. Le 19/09, le conteneur passe à 1 vCPU sans changer le code | 297 | 33,7 % (84 V / 32 N / 181 D) |
 | `v2-pypy-warmup` | 20/09/2026 (image `v5`, tag 15:43) | Moteur sous PyPy, chauffe du JIT, gestion de l'incrément, `move_overhead` 2000 → 1000 ms | 6 | 83,3 % (5 V / 0 N / 1 D) |
+| `v3-pions-captures` | 29/11/2026 (image `v8` sur GCP, tag 22:34) | Structure de pions dans l'évaluation, générateur de captures maison pour la quiescence | – | – |
+| `v4-moteur-cpp` | 01/12/2026 (image `v9` sur GCP, tag 22:23) | Moteur réécrit en C++ (`engine/`), même algorithme que la v3, environ 30 fois plus rapide | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -18,7 +20,24 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 Classements Lichess relevés le 20/09/2026 : **bullet 1879** (±45, 84 parties), **blitz 1786** (±46, 73 parties,
 1782 juste avant les premières parties de la v2). Rapide et classique : pas de partie jouée.
 
+Les images déployées entre la v2 et la v3 (jusqu'à `v7`, première image sur GCP le 27/11) n'ont pas reçu de tag :
+leurs parties sont comptées dans `v2-pypy-warmup`, dont le score mélange donc plusieurs versions du moteur.
+
 ## Infrastructure
+
+**Depuis le 27/11/2026, le bot tourne sur GCP Compute Engine** : projet `taudambot-chess`, VM `chessbot-lichess-bot`
+(e2-medium, europe-west1-b, Container-Optimized OS). L'image est construite par Cloud Build
+(`lichess-bot-service/gcp/cloudbuild.yaml`) ; au démarrage, la VM lit le token Lichess dans Secret Manager et lance
+l'image indiquée par la métadonnée `chessbot-image` (`lichess-bot-service/gcp/startup.sh`). L'abonnement Azure
+ci-dessous a disparu le 23/11/2026.
+
+| Date | Image | Changement |
+|---|---|---|
+| 27/11 | `v7` (commit `cae88e5`) | Premier déploiement sur GCP |
+| 29/11 | `v8` (commit `551db83`) | Version `v3-pions-captures` |
+| 01/12 | `v9` (commit `eab0f4d`) | Version `v4-moteur-cpp` : moteur C++, PyPy retiré de l'image |
+
+Historique Azure (jusqu'au 23/11/2026) :
 
 - Azure Container Apps, groupe de ressources `rg-chessbot`, région France Central, profil Consumption.
 - Conteneur `chessbot-lichess-bot`, un seul réplica en permanence (il doit rester connecté à Lichess).
@@ -99,6 +118,70 @@ Avant tout futur déploiement, on vérifie l'API Lichess (`users/status?ids=Taud
 
 Les parties jouées sur `v5` entre le déploiement (15:35) et le tag (15:43) sont aussi comptées en v1.
 
+## v3 — `v3-pions-captures`
+
+Image `chessbot-lichess-bot:v8`, deux changements du moteur depuis la `v7` :
+
+1. **Structure de pions dans l'évaluation** (`app/bots/evaluation.py`, commit `20f5c26`) : pions passés (bonus selon
+   la rangée, et en finale selon la distance des rois), pions doublés et isolés, avec un cache indexé par les
+   bitboards de pions.
+2. **Générateur de captures maison pour la quiescence** (`_legal_captures` dans `app/bots/minimax.py`, commit
+   `551db83`). `generate_legal_captures` de python-chess repasse par la génération complète : le nouveau
+   générateur calcule les prises de pions par décalage de bits et lit les attaques des pièces dans les tables, avec
+   le même test de légalité. `python -m tools.check_captures` vérifie qu'il produit exactement les mêmes coups
+   (221 000 positions sous PyPy) : à relancer après toute mise à jour de python-chess.
+
+### Mesures du générateur (PyPy, Docker Desktop en local)
+
+- Génération des captures : 8,2 → 3,2 µs par nœud de quiescence qui génère.
+- Recherche à profondeur fixe : 9 à 17 % plus rapide selon les passes, même coup choisi sur les 7 positions de test.
+  Le gain vient du milieu de partie ; il est à peu près nul en finale de pions.
+- Arène, 0,25 s par coup, 200 parties contre la même version avec l'ancien générateur : 95 V / 29 N / 76 D, soit
+  **+33 Elo [−11 ; +79]**. Un gain de vitesse de cet ordre vaut plutôt 10 à 20 Elo : le chiffre est sans doute
+  gonflé par le hasard, mais il n'y a pas de régression.
+
+La structure de pions n'a pas été mesurée seule dans l'arène avant ce déploiement.
+
+### Ce que les mesures ont montré en chemin
+
+Sous PyPy, `evaluate()` ne pèse que 4 à 16 % du temps de recherche : l'alléger ne ferait presque rien gagner. Le
+temps passe surtout dans python-chess (`push`/`pop`, génération des coups) et dans le tri des coups. Sous PyPy, un
+entier de 64 bits dont le bit 63 est à 1 (case h8 occupée) devient un grand entier lent : avec une pièce en h8, le
+parcours des bitboards est environ 7 fois plus lent.
+
+En 10+0.1 dans l'arène, avec 6 parties PyPy en parallèle dans Docker Desktop, presque toutes les parties se
+terminaient au temps, des deux côtés. C'est peut-être la machine surchargée, mais c'est à vérifier sur Lichess
+en bullet.
+
+## v4 — `v4-moteur-cpp`
+
+Image `chessbot-lichess-bot:v9`. Le moteur Python (`app/uci.py` sous PyPy) est remplacé par un moteur C++
+(`engine/`, voir `engine/README.md`) qui reprend **le même algorithme et la même évaluation que la v3** :
+seule la vitesse change. Le Dockerfile le compile en 64 bits (x86-64-v2) et lance la suite perft pendant la
+construction ; lichess-bot lance l'exécutable `taudambot`.
+
+### Vérifications
+
+- Génération des coups : perft exact sur les 6 positions de référence jusqu'à la profondeur 5, identique à
+  python-chess sur 9 617 positions de parties aléatoires (`tools/check_perft.py`).
+- Évaluation identique au centipion près sur 83 284 positions ; constantes générées depuis `evaluation.py` par
+  `tools/export_eval_params.py` (`tools/check_engine.py`).
+- Recherche fidèle à la version Python : à profondeur 5, même coup sur 6 positions sur 7, presque le même nombre
+  de nœuds. Mats trouvés à la même distance.
+- Protocole UCI testé avec le client de python-chess (`tools/check_uci.py`), y compris `stop` et `isready`
+  pendant la recherche ; essai dans l'image v9 elle-même avant le déploiement.
+
+### Mesures
+
+| | Version Python (v3) | Moteur C++ (v4) |
+|---|---|---|
+| Vitesse de recherche | 50 000 à 80 000 nœuds/s (PyPy) | 2,3 millions (32 bits, local) à 2,9 millions (64 bits, image v9) |
+| Profondeur en 1,5 s | 6 à 7 | 9 à 16 |
+
+Arène, 40 parties en 30+0.3 avec les ouvertures du livre, moteur C++ contre la version Python (sous CPython,
+environ deux fois plus lente que sous PyPy) : **38 V / 1 N / 1 D, 96,2 %**, au moins +400 Elo. Sur Lichess,
+face à des adversaires variés, on attend plutôt +200 à +400 Elo : à vérifier sur au moins 100 parties.
+
 ## Expérience non déployée : le NNUE
 
 Un réseau HalfKP (128×2-32-32, PyTorch) entraîné sur 1,5 million de positions de la base d'évaluations Lichess
@@ -115,20 +198,46 @@ fait gagner que +47 cp en moyenne (bruit de ±174), contre +898 pour `evaluate()
 features indépendantes de la case du roi, il n'apprend pas correctement la valeur du matériel. Il n'est pas
 déployé. Piste : lui faire apprendre la correction à ajouter à `evaluate()` plutôt que le score entier.
 
-## Livre d'ouvertures (pas encore déployé)
+## Livre d'ouvertures
 
-`tools/build_book.py` génère `lichess-bot-service/book.bin`, un livre Polyglot d'une
-trentaine de lignes de théorie usuelle (Ruy Lopez, Sicilienne, Française, Caro-Kann,
-Gambit Dame, Indienne du Roi, Nimzo-Indienne, etc.), écrites à la main et rejouées avec
-`python-chess` pour garantir leur légalité. lichess-bot le lit nativement
-(`polyglot.enabled: true` dans `config.yml`, `selection: weighted_random`, `max_depth: 10`)
-et choisit un coup du livre sans lancer la recherche tant que la position y figure.
+lichess-bot lit nativement `lichess-bot-service/book.bin`, un livre Polyglot
+(`polyglot.enabled: true` dans `config.yml`, `selection: weighted_random`, `max_depth: 10`,
+compté en coups complets, soit 20 demi-coups), et joue un coup du livre sans lancer la
+recherche tant que la position y figure.
 
-**Objectif** : le premier `go` d'une partie tombe sur un moteur PyPy encore froid (cf. v2
-ci-dessus) ; le livre couvre justement ces premiers coups, quel que soit l'adversaire, donc
-la recherche ne démarre que quand le JIT a déjà eu le temps de chauffer entre les coups.
+**Premier livre (déployé depuis la v3, image v8)** : une trentaine de lignes de théorie
+usuelle écrites à la main (`OPENING_LINES` dans `tools/build_book.py`). Il visait à épargner
+la recherche au moteur PyPy encore froid sur les premiers coups. Trop court et trop étroit :
+sur les 400 dernières parties de Taudambot, il ne fournissait que 2,2 coups en moyenne au bot,
+et 28 parties sortaient du livre dès le premier coup. Ces lignes restent les ouvertures de
+départ de `arena` et `selfplay`.
 
-Pas encore déployé, donc pas encore mesuré en parties réelles.
+**Livre actuel (pas encore déployé)** : construit à partir de la
+[Lichess Elite Database](https://database.nikonoel.fr/) (parties 2500+ contre 2300+, sans
+bullet), mois de septembre à novembre 2025, soit 847 357 parties téléchargées dans
+`data/elite/` :
+
+```bash
+venv\Scripts\python.exe -m tools.build_book --pgn data/elite/lichess_elite_2025-09.pgn data/elite/lichess_elite_2025-10.pgn data/elite/lichess_elite_2025-11.pgn
+```
+
+- On descend dans l'arbre des parties sur 20 demi-coups tant qu'un coup a été joué au moins
+  50 fois (`--min-games`). Toutes ces positions sont gardées, même après un coup adverse
+  médiocre, pour que le bot ait une réponse du livre.
+- Dans chaque position, le bot ne joue que les coups qui représentent au moins 2 % des
+  parties (`--min-share`, écarte 1.g4, 1…h5, etc., dont le score est flatteur parce que
+  joués par le plus fort des deux) et dont le score pour le joueur au trait n'est pas à
+  plus de 5 points sous la moyenne de la position (`--max-score-drop`). Ce tri doit se faire
+  dans le livre : avec `weighted_random`, lichess-bot ignore `min_weight`.
+- Poids d'un coup : nombre de parties × score. Au départ : 1.e4 50 %, 1.d4 33 %, 1.Cf3 11 %,
+  1.c4 6 %. Contre 1.e4 : c5 34 %, e5 30 %, e6 12 %, c6 11 %, puis d6, d5, g6, Cf6.
+
+Résultat : 13 129 coups sur 9 522 positions (210 Ko). Toutes les entrées sont légales
+(vérifié en parcourant les 9 114 positions atteignables par les coups du livre). Sur les
+400 dernières parties de Taudambot, le bot aurait trouvé 4,0 coups en moyenne dans le livre
+(médiane 4, aucune partie hors livre au premier coup). Ce chiffre est un peu flatteur, car
+ces parties ont été jouées avec l'ancien livre, qui suivait les lignes principales. Effet sur
+le score à mesurer sur Lichess après déploiement.
 
 ## Suivre les résultats
 
@@ -142,9 +251,17 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 
 ## À faire
 
+- Suivre la v4 sur Lichess (score, défaites au temps en bullet) ; `move_overhead` (1 000 ms) pourra sans doute
+  baisser, le moteur démarrant désormais instantanément.
+- Prochaines améliorations du moteur C++ : table de transposition conservée d'un coup à l'autre, élagages
+  (reverse futility, late move pruning, fenêtres d'aspiration), à valider dans l'arène contre la v4.
+- Accumuler des parties en v3 et vérifier en bullet que la pendule ne se vide pas (voir les défaites au temps de
+  l'arène en 10+0.1).
+- Delta pruning global en quiescence (couper avant même de générer les captures quand prendre la dame ne suffit
+  pas à remonter jusqu'à alpha), puis tri des coups moins coûteux (`_move_score`).
 - Attendre assez de parties en v2 pour comparer à la v1, ou découper le score par cadence et par classement de
   l'adversaire.
-- Déployer et mesurer le livre d'ouvertures (voir ci-dessus).
+- Déployer le livre construit sur la Lichess Elite Database et mesurer son effet (voir ci-dessus).
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
 - NNUE : essai de la correction résiduelle (Stockfish − `evaluate()`), sans intention de déployer avant qu'il
   gagne en arène.

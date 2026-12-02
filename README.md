@@ -17,7 +17,7 @@ Le moteur repose sur [`python-chess`](https://python-chess.readthedocs.io/) pour
 - recherche de quiescence, avec delta pruning ;
 - null move pruning et Late Move Reductions.
 
-**Évaluation** (`app/bots/evaluation.py`) : valeur matérielle + tables pièce/case (« Simplified Evaluation Function »), avec interpolation milieu de partie / finale selon le matériel restant, et un terme de sécurité du roi (abri de pions, colonnes ouvertes). Le score est toujours du point de vue du camp au trait.
+**Évaluation** (`app/bots/evaluation.py`) : valeur matérielle + tables pièce/case (« Simplified Evaluation Function »), avec interpolation milieu de partie / finale selon le matériel restant, un terme de sécurité du roi (abri de pions, colonnes ouvertes) et un terme de structure de pions (pions passés avec bonus par rangée et, en finale, selon la distance des rois ; pions doublés et isolés, mis en cache par structure de pions). Le score est toujours du point de vue du camp au trait.
 
 L'évaluation est isolée de la recherche : `MinimaxBot.evaluate_fn` est injectable, ce qui permet de comparer une autre évaluation (par exemple un réseau appris) sans dupliquer l'alpha-bêta.
 
@@ -29,6 +29,7 @@ L'évaluation est isolée de la recherche : `MinimaxBot.evaluate_fn` est injecta
 | `easy` | profondeur 2, sans quiescence (gaffe comme un débutant) |
 | `normal` (défaut) | budget de 0,6 s par coup |
 | `hard` | budget de 1,5 s par coup |
+| `lichess` | le moteur déployé (`app/uci.py` le prend dans le registre) : plafond de 120 s, c'est la pendule qui limite, donc à utiliser avec `--tc` dans l'arène |
 
 Chaque bot adapte son temps de réflexion au temps restant sur la pendule (`clock_fraction` : une fraction du temps restant par coup), pour ne pas tomber au drapeau.
 
@@ -44,6 +45,8 @@ python -m tools.arena --bot-a random --bot-b normal --games 10
 ## Jouer sur Lichess
 
 `app/uci.py` est un pont UCI : il lit les commandes sur stdin, appelle `MinimaxBot` directement (sans HTTP) et répond sur stdout. `lichess-bot-service/` l'empaquette avec une version épinglée de lichess-bot.
+
+Pendant la recherche, le moteur envoie une ligne `info` UCI par profondeur terminée (profondeur, score, nœuds, nœuds/s, variante principale). Après chaque coup, il écrit sur stderr une ligne préfixée `[chessbot]` : pendule, budget, temps réellement passé, profondeur, nœuds/s, attente de l'arrêt de la chauffe. Un drapeau `DEPASSEMENT` apparaît quand la recherche dépasse son budget de plus de 50 ms.
 
 ```bash
 # .env à la racine (ignoré par git) :
@@ -66,17 +69,19 @@ Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
 
 | Outil | Rôle |
 |---|---|
-| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score (`--bot-a random --bot-b normal --games 10`) |
+| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes écrites à la main de `build_book`, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/--eval-b data/tuned_<mode>.json` (remplace l'évaluation du bot par une évaluation réglée, recherche inchangée) |
 | `lichess_stats` | performances réelles sur Lichess, par version du moteur |
 | `prepare_eval_dataset` | extrait un échantillon du dump Lichess d'évaluations Stockfish |
 | `train_baseline_eval` | baselines de comparaison : moyenne, régression sur le matériel, `evaluate()` actuel |
+| `selfplay` | fait jouer le bot contre lui-même (ligne d'ouverture écrite à la main de `build_book` + coups aléatoires, arbitrage des parties jouées d'avance) et enregistre chaque position avec le résultat final, pour `tune_eval` (`--games 6000 --time-budget 0.05 --out data/selfplay.jsonl`) |
+| `tune_eval` | Texel tuning : règle les constantes de `evaluation.py` sur les positions calmes d'un fichier, soit contre l'évaluation Stockfish (`cp`, dump Lichess), soit contre le résultat des parties (`result`, fichier de `selfplay`). `--mode shared` garde la structure actuelle, `--mode tapered` sépare milieu de partie et finale pour toutes les pièces, `--symmetric` impose des tables symétriques gauche-droite. Écrit `data/tuned_<mode>[_wdl][_sym].json` et `.py.txt` ; ne modifie pas `evaluation.py`. Pour tester le résultat : `arena --bot-a normal --eval-a data/tuned_shared_wdl_sym.json --bot-b normal --openings`. Contre Stockfish, le résultat perdait 63 à 100 Elo en match |
 | `train_nnue` | entraîne le prototype NNUE (HalfKP 128×2-32-32, PyTorch) |
 | `arena_nnue` | fait jouer le NNUE contre un bot du registre, à temps égal ou à profondeur fixe (`--depth`) |
 | `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
 | `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
-| `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur) |
+| `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur), à partir de parties de la [Lichess Elite Database](https://database.nikonoel.fr/) (`--pgn data/elite/*.pgn`, options `--min-games`, `--min-share`, `--max-score-drop`, `--max-plies`) ; sans `--pgn`, à partir des lignes écrites à la main qui servent d'ouvertures à `arena` et `selfplay` |
 
-Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn`, `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
+Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn` (et donc `numpy`, `scipy`), `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
 
 ### Données d'entraînement
 
@@ -116,6 +121,7 @@ app/
     minimax.py       recherche alpha-bêta
     evaluation.py    évaluation statique
     nnue_eval.py     évaluation par réseau HalfKP (prototype, dépend de torch)
+    tuned_eval.py    évaluation construite depuis des constantes réglées (arène seulement)
     random_bot.py
 lichess-bot-service/ Dockerfile + config de lichess-bot + book.bin (livre d'ouvertures)
 tools/               arène, suivi Lichess, entraînement (voir ci-dessus)

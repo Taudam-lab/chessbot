@@ -1,0 +1,7 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "--no-cache", "-f", "lichess-bot-service/Dockerfile", "-t", "europe-west1-docker.pkg.dev/taudambot-chess/chessbot/chessbot-lichess-bot:${_TAG}", "."]
+images:
+  - europe-west1-docker.pkg.dev/taudambot-chess/chessbot/chessbot-lichess-bot:${_TAG}
+substitutions:
+  _TAG: v7

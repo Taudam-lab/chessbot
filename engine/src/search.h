@@ -1,0 +1,115 @@
+// Recherche : portage de `app/bots/minimax.py` (version deployee v3).
+//
+// Approfondissement iteratif, negamax alpha-beta avec PVS, table de
+// transposition, null move, LMR, extension d'echec, killers et historique,
+// quiescence avec delta pruning, gestion du temps a deux limites. Memes
+// constantes et memes regles que la version Python ; seuls l'ordre des coups a
+// egalite de tri et la table de transposition (taille fixe ici) different.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "position.h"
+
+namespace chess {
+
+constexpr int MATE_SCORE = 1000000;
+constexpr int MATE_THRESHOLD = MATE_SCORE - 1000;  // au-dela, le score encode un mat
+constexpr int INFINITE_SCORE = MATE_SCORE + 1;
+constexpr int MAX_PLY = 64;
+
+struct SearchLimits {
+    int max_depth = MAX_PLY;
+    // Limite souple : pas de nouvelle profondeur au-dela. Limite dure : la
+    // recherche est coupee net. En millisecondes ; <= 0 = pas de limite.
+    double soft_ms = 0;
+    double hard_ms = 0;
+    bool use_quiescence = true;
+};
+
+// Budget d'un coup, comme `MinimaxBot.search` en Python.
+// `time_budget_ms` : plafond du bot ; `ms_left` < 0 : pas de pendule ;
+// `movetime_ms` >= 0 : temps impose pour ce coup.
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms);
+
+struct SearchInfo {
+    int depth;
+    int score;  // centipions, du point de vue du camp au trait a la racine
+    std::uint64_t nodes;
+    double elapsed_ms;
+    std::vector<Move> pv;
+};
+
+struct SearchResult {
+    Move best = NO_MOVE;
+    int score = 0;
+    int depth = 0;  // derniere profondeur terminee
+    std::uint64_t nodes = 0;
+    double elapsed_ms = 0;
+    double extension = 1.0;  // facteur applique a la limite souple
+};
+
+class Searcher {
+public:
+    explicit Searcher(int tt_megabytes = 16);
+
+    // Cherche le meilleur coup de `pos` (la position n'est pas modifiee).
+    // `on_iteration` est appele a chaque profondeur terminee.
+    SearchResult search(const Position& pos, const SearchLimits& limits,
+                        const std::function<void(const SearchInfo&)>& on_iteration = {});
+
+    // Interrompt la recherche en cours au plus vite (commande UCI `stop`).
+    // Le drapeau n'est pas remis a zero par `search` : un stop arrive avant
+    // le demarrage effectif du thread de recherche serait perdu. C'est a
+    // l'appelant de le baisser avec `clear_stop` avant de lancer la recherche.
+    void stop() { stop_requested_ = true; }
+    void clear_stop() { stop_requested_ = false; }
+
+    // Graine du melange des coups a la racine : fixe pour des essais
+    // reproductibles, sinon tiree de l'horloge.
+    void set_seed(std::uint64_t seed) { rng_state_ = seed ? seed : 1; }
+
+private:
+    struct TTEntry {
+        std::uint64_t key;
+        std::int32_t score;
+        std::int16_t depth;
+        std::uint8_t flag;
+        Move move;
+    };
+
+    struct TimeUp {};
+
+    int negamax(int depth, int alpha, int beta, int ply);
+    int quiescence(int alpha, int beta, int ply);
+    void search_root(int depth, Move previous_best, Move& best_move, int& best_score);
+    int move_score(Move m, Move tt_move, int ply) const;
+    int capture_score(Move m) const;
+    bool is_draw() const;
+    void check_time();
+    double elapsed_ms() const;
+    std::vector<Move> principal_variation(Move first, int max_length);
+    void record_killer(Move m, int ply);
+    std::uint64_t next_random();
+
+    TTEntry* probe(std::uint64_t key);
+
+    Position pos_;
+    SearchLimits limits_;
+    std::vector<TTEntry> tt_;
+    std::uint64_t tt_mask_ = 0;
+    Move killers_[2 * MAX_PLY + 8][2];
+    int history_[2][64][64];
+    std::uint64_t nodes_ = 0;
+    Move partial_best_ = NO_MOVE;
+    std::atomic<bool> stop_requested_{false};
+    std::uint64_t rng_state_;
+    // Horloge en millisecondes depuis le debut de la recherche.
+    std::int64_t start_ticks_ = 0;
+    double hard_deadline_ms_ = 0;
+};
+
+}  // namespace chess
