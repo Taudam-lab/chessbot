@@ -16,6 +16,12 @@ Options :
   ressemblent beaucoup.
 - `--workers N` : parties en parallele, une par process (la recherche est
   CPU-bound, des fils seraient bloques par le GIL).
+- `--book-a FICHIER` / `--book-b FICHIER` : le bot joue d'abord dans un livre
+  Polyglot, comme lichess-bot en production (`selection: weighted_random`,
+  `max_depth: 10` coups complets) : tant que la position est dans le livre, il
+  joue un coup tire au sort selon les poids, sans reflechir (sa pendule ne perd
+  presque rien et gagne l'increment). Sert a mesurer l'apport d'un livre :
+  `--book-a lichess-bot-service/book.bin` contre le meme bot sans livre.
 - `--eval-a FICHIER` / `--eval-b FICHIER` : remplace l'evaluation du bot par
   une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`).
   Le reste du bot (recherche, gestion du temps) ne change pas : on mesure
@@ -30,6 +36,7 @@ reproductibles d'un run a l'autre, et arret sequentiel (SPRT).
 Usage (depuis la racine du projet) :
     python -m tools.arena --bot-a random --bot-b normal --games 10
     python -m tools.arena --bot-a normal --bot-b lichess --tc 10+0.1 --openings --games 40 --workers 6
+    python -m tools.arena --bot-a cpp --bot-b cpp --book-a lichess-bot-service/book.bin --tc 60+1 --games 200 --workers 6
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 
 import chess
+import chess.polyglot
 
 from app.bots import get_bot
 from tools.build_book import OPENING_LINES
@@ -77,6 +85,33 @@ class TimeControl:
 
     def __str__(self) -> str:
         return f"{self.base_ms / 1000:g}+{self.increment_ms / 1000:g}"
+
+
+#: Profondeur du livre dans lichess-bot : `max_depth` (10 coups complets dans
+#: lichess-bot-service/config.yml) * 2 - 1 coups deja joues au plus.
+BOOK_MAX_PLIES = 10 * 2 - 1
+
+
+class BookBot:
+    """Un bot qui joue d'abord dans un livre Polyglot, comme lichess-bot."""
+
+    def __init__(self, bot, book_path: str) -> None:
+        self.bot = bot
+        self.book_path = book_path
+        self._reader: chess.polyglot.MemoryMappedReader | None = None
+
+    def __getattr__(self, name: str):
+        return getattr(self.bot, name)
+
+    def choose_move(self, board: chess.Board, **kwargs) -> chess.Move | None:
+        if len(board.move_stack) <= BOOK_MAX_PLIES:
+            if self._reader is None:
+                self._reader = chess.polyglot.open_reader(self.book_path)
+            try:
+                return self._reader.weighted_choice(board).move
+            except IndexError:  # position absente du livre
+                pass
+        return self.bot.choose_move(board, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -194,10 +229,14 @@ def _play_spec(bot_a, bot_b, spec: _GameSpec, max_plies: int, time_control) -> G
     return _play_game(white, black, max_plies, time_control, spec.opening)
 
 
-def _resolve_bot(name: str, eval_path: str | None = None):
+def _resolve_bot(name: str, eval_path: str | None = None, book_path: str | None = None):
     """Bot du registre, avec au besoin une evaluation reglee a la place de la
-    sienne. None si le nom est inconnu."""
+    sienne et un livre d'ouvertures. None si le nom est inconnu."""
     bot = get_bot(name)
+    if bot is not None and book_path is not None:
+        if not os.path.exists(book_path):
+            raise SystemExit(f"Livre introuvable : {book_path}")
+        return BookBot(_resolve_bot(name, eval_path), book_path)
     if bot is None or eval_path is None:
         return bot
     if not hasattr(bot, "evaluate_fn"):
@@ -216,11 +255,13 @@ def _play_spec_by_name(
     time_control,
     eval_a: str | None = None,
     eval_b: str | None = None,
+    book_a: str | None = None,
+    book_b: str | None = None,
 ) -> tuple[_GameSpec, GameResult]:
     """Point d'entree d'un worker. Les bots sont retrouves par leur nom : seuls
     des noms, des chemins et des resultats traversent la frontiere entre
     process."""
-    bot_a, bot_b = _resolve_bot(name_a, eval_a), _resolve_bot(name_b, eval_b)
+    bot_a, bot_b = _resolve_bot(name_a, eval_a, book_a), _resolve_bot(name_b, eval_b, book_b)
     return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
 
 
@@ -275,9 +316,11 @@ def run_match(
     workers: int = 1,
     eval_a: str | None = None,
     eval_b: str | None = None,
+    book_a: str | None = None,
+    book_b: str | None = None,
 ) -> _Score:
-    bot_a = _resolve_bot(name_a, eval_a)
-    bot_b = _resolve_bot(name_b, eval_b)
+    bot_a = _resolve_bot(name_a, eval_a, book_a)
+    bot_b = _resolve_bot(name_b, eval_b, book_b)
     if bot_a is None:
         raise SystemExit(f"Bot inconnu : {name_a}")
     if bot_b is None:
@@ -298,13 +341,20 @@ def run_match(
     score = _Score()
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [
-            pool.submit(_play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b)
+            pool.submit(
+                _play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b, book_a, book_b
+            )
             for spec in _game_specs(games, openings)
         ]
         for future in as_completed(futures):
             spec, result = future.result()
             _record_and_print(spec, result, games, score)
     return score
+
+
+def _label(name: str, eval_path: str | None, book_path: str | None) -> str:
+    extras = [os.path.basename(path) for path in (eval_path, book_path) if path is not None]
+    return f"{name}[{', '.join(extras)}]" if extras else name
 
 
 def main() -> None:
@@ -324,6 +374,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=1, help="Parties jouees en parallele (defaut : %(default)s)")
     parser.add_argument("--eval-a", default=None, help="Evaluation reglee pour A (data/tuned_<mode>.json)")
     parser.add_argument("--eval-b", default=None, help="Evaluation reglee pour B")
+    parser.add_argument("--book-a", default=None, help="Livre Polyglot joue par A, comme lichess-bot")
+    parser.add_argument("--book-b", default=None, help="Livre Polyglot joue par B")
     args = parser.parse_args()
 
     workers = args.workers
@@ -337,15 +389,15 @@ def main() -> None:
             workers = max_workers
 
     cadence = f"pendule {args.tc}" if args.tc is not None else "budget fixe par coup"
-    label_a = args.bot_a if args.eval_a is None else f"{args.bot_a}[{os.path.basename(args.eval_a)}]"
-    label_b = args.bot_b if args.eval_b is None else f"{args.bot_b}[{os.path.basename(args.eval_b)}]"
+    label_a = _label(args.bot_a, args.eval_a, args.book_a)
+    label_b = _label(args.bot_b, args.eval_b, args.book_b)
     print(
         f"{label_a} (A) contre {label_b} (B) : {args.games} parties, {cadence}, "
         f"{'ouvertures du livre' if args.openings else 'position initiale'}, {workers} worker(s)"
     )
     score = run_match(
         args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
-        args.eval_a, args.eval_b,
+        args.eval_a, args.eval_b, args.book_a, args.book_b,
     )
 
     total = score.wins_a + score.wins_b + score.draws

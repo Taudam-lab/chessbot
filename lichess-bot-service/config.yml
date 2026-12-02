@@ -9,9 +9,11 @@ engine:
   protocol: "uci"
   ponder: false                    # pas de reflexion sur le temps adverse (ponderhit ignore).
 
-  # Livre Polyglot genere par tools/build_book.py (une trentaine de lignes de
-  # theorie ecrites a la main, cf. VERSIONS.md) : il varie les ouvertures et
-  # epargne la recherche sur les premiers coups.
+  # Livre Polyglot genere par tools/build_book.py a partir de la Lichess Elite
+  # Database (cf. VERSIONS.md) : il varie les ouvertures et epargne la recherche
+  # sur les premiers coups. weighted_random ignore min_weight : les coups a ne pas
+  # jouer sont deja ecartes a la construction du livre. max_depth compte en coups
+  # complets (10 = 20 demi-coups, la profondeur du livre).
   polyglot:
     enabled: true
     book:

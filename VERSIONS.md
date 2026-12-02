@@ -198,20 +198,46 @@ fait gagner que +47 cp en moyenne (bruit de ±174), contre +898 pour `evaluate()
 features indépendantes de la case du roi, il n'apprend pas correctement la valeur du matériel. Il n'est pas
 déployé. Piste : lui faire apprendre la correction à ajouter à `evaluate()` plutôt que le score entier.
 
-## Livre d'ouvertures (pas encore déployé)
+## Livre d'ouvertures
 
-`tools/build_book.py` génère `lichess-bot-service/book.bin`, un livre Polyglot d'une
-trentaine de lignes de théorie usuelle (Ruy Lopez, Sicilienne, Française, Caro-Kann,
-Gambit Dame, Indienne du Roi, Nimzo-Indienne, etc.), écrites à la main et rejouées avec
-`python-chess` pour garantir leur légalité. lichess-bot le lit nativement
-(`polyglot.enabled: true` dans `config.yml`, `selection: weighted_random`, `max_depth: 10`)
-et choisit un coup du livre sans lancer la recherche tant que la position y figure.
+lichess-bot lit nativement `lichess-bot-service/book.bin`, un livre Polyglot
+(`polyglot.enabled: true` dans `config.yml`, `selection: weighted_random`, `max_depth: 10`,
+compté en coups complets, soit 20 demi-coups), et joue un coup du livre sans lancer la
+recherche tant que la position y figure.
 
-**Objectif** : le premier `go` d'une partie tombe sur un moteur PyPy encore froid (cf. v2
-ci-dessus) ; le livre couvre justement ces premiers coups, quel que soit l'adversaire, donc
-la recherche ne démarre que quand le JIT a déjà eu le temps de chauffer entre les coups.
+**Premier livre (déployé depuis la v3, image v8)** : une trentaine de lignes de théorie
+usuelle écrites à la main (`OPENING_LINES` dans `tools/build_book.py`). Il visait à épargner
+la recherche au moteur PyPy encore froid sur les premiers coups. Trop court et trop étroit :
+sur les 400 dernières parties de Taudambot, il ne fournissait que 2,2 coups en moyenne au bot,
+et 28 parties sortaient du livre dès le premier coup. Ces lignes restent les ouvertures de
+départ de `arena` et `selfplay`.
 
-Pas encore déployé, donc pas encore mesuré en parties réelles.
+**Livre actuel (pas encore déployé)** : construit à partir de la
+[Lichess Elite Database](https://database.nikonoel.fr/) (parties 2500+ contre 2300+, sans
+bullet), mois de septembre à novembre 2025, soit 847 357 parties téléchargées dans
+`data/elite/` :
+
+```bash
+venv\Scripts\python.exe -m tools.build_book --pgn data/elite/lichess_elite_2025-09.pgn data/elite/lichess_elite_2025-10.pgn data/elite/lichess_elite_2025-11.pgn
+```
+
+- On descend dans l'arbre des parties sur 20 demi-coups tant qu'un coup a été joué au moins
+  50 fois (`--min-games`). Toutes ces positions sont gardées, même après un coup adverse
+  médiocre, pour que le bot ait une réponse du livre.
+- Dans chaque position, le bot ne joue que les coups qui représentent au moins 2 % des
+  parties (`--min-share`, écarte 1.g4, 1…h5, etc., dont le score est flatteur parce que
+  joués par le plus fort des deux) et dont le score pour le joueur au trait n'est pas à
+  plus de 5 points sous la moyenne de la position (`--max-score-drop`). Ce tri doit se faire
+  dans le livre : avec `weighted_random`, lichess-bot ignore `min_weight`.
+- Poids d'un coup : nombre de parties × score. Au départ : 1.e4 50 %, 1.d4 33 %, 1.Cf3 11 %,
+  1.c4 6 %. Contre 1.e4 : c5 34 %, e5 30 %, e6 12 %, c6 11 %, puis d6, d5, g6, Cf6.
+
+Résultat : 13 129 coups sur 9 522 positions (210 Ko). Toutes les entrées sont légales
+(vérifié en parcourant les 9 114 positions atteignables par les coups du livre). Sur les
+400 dernières parties de Taudambot, le bot aurait trouvé 4,0 coups en moyenne dans le livre
+(médiane 4, aucune partie hors livre au premier coup). Ce chiffre est un peu flatteur, car
+ces parties ont été jouées avec l'ancien livre, qui suivait les lignes principales. Effet sur
+le score à mesurer sur Lichess après déploiement.
 
 ## Suivre les résultats
 
@@ -235,7 +261,7 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
   pas à remonter jusqu'à alpha), puis tri des coups moins coûteux (`_move_score`).
 - Attendre assez de parties en v2 pour comparer à la v1, ou découper le score par cadence et par classement de
   l'adversaire.
-- Déployer et mesurer le livre d'ouvertures (voir ci-dessus).
+- Déployer le livre construit sur la Lichess Elite Database et mesurer son effet (voir ci-dessus).
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
 - NNUE : essai de la correction résiduelle (Stockfish − `evaluate()`), sans intention de déployer avant qu'il
   gagne en arène.

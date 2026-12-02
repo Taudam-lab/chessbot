@@ -69,17 +69,17 @@ Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
 
 | Outil | Rôle |
 |---|---|
-| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes du livre, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/--eval-b data/tuned_<mode>.json` (remplace l'évaluation du bot par une évaluation réglée, recherche inchangée) |
+| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes écrites à la main de `build_book`, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/--eval-b data/tuned_<mode>.json` (remplace l'évaluation du bot par une évaluation réglée, recherche inchangée) |
 | `lichess_stats` | performances réelles sur Lichess, par version du moteur |
 | `prepare_eval_dataset` | extrait un échantillon du dump Lichess d'évaluations Stockfish |
 | `train_baseline_eval` | baselines de comparaison : moyenne, régression sur le matériel, `evaluate()` actuel |
-| `selfplay` | fait jouer le bot contre lui-même (ouverture du livre + coups aléatoires, arbitrage des parties jouées d'avance) et enregistre chaque position avec le résultat final, pour `tune_eval` (`--games 6000 --time-budget 0.05 --out data/selfplay.jsonl`) |
+| `selfplay` | fait jouer le bot contre lui-même (ligne d'ouverture écrite à la main de `build_book` + coups aléatoires, arbitrage des parties jouées d'avance) et enregistre chaque position avec le résultat final, pour `tune_eval` (`--games 6000 --time-budget 0.05 --out data/selfplay.jsonl`) |
 | `tune_eval` | Texel tuning : règle les constantes de `evaluation.py` sur les positions calmes d'un fichier, soit contre l'évaluation Stockfish (`cp`, dump Lichess), soit contre le résultat des parties (`result`, fichier de `selfplay`). `--mode shared` garde la structure actuelle, `--mode tapered` sépare milieu de partie et finale pour toutes les pièces, `--symmetric` impose des tables symétriques gauche-droite. Écrit `data/tuned_<mode>[_wdl][_sym].json` et `.py.txt` ; ne modifie pas `evaluation.py`. Pour tester le résultat : `arena --bot-a normal --eval-a data/tuned_shared_wdl_sym.json --bot-b normal --openings`. Contre Stockfish, le résultat perdait 63 à 100 Elo en match |
 | `train_nnue` | entraîne le prototype NNUE (HalfKP 128×2-32-32, PyTorch) |
 | `arena_nnue` | fait jouer le NNUE contre un bot du registre, à temps égal ou à profondeur fixe (`--depth`) |
 | `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
 | `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
-| `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur) |
+| `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur), à partir de parties de la [Lichess Elite Database](https://database.nikonoel.fr/) (`--pgn data/elite/*.pgn`, options `--min-games`, `--min-share`, `--max-score-drop`, `--max-plies`) ; sans `--pgn`, à partir des lignes écrites à la main qui servent d'ouvertures à `arena` et `selfplay` |
 
 Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn` (et donc `numpy`, `scipy`), `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
 
