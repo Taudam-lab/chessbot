@@ -40,11 +40,14 @@ constexpr int DELTA_MARGIN = 200;
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
 
-// Gestion du temps (memes valeurs que minimax.py).
+// Gestion du temps (memes valeurs que minimax.py, sauf NEW_DEPTH_SHARE).
 constexpr double INCREMENT_SHARE = 0.8;
 constexpr double CLOCK_FRACTION = 1.0 / 30;
 constexpr double HARD_LIMIT_FACTOR = 4.0;
 constexpr double NEXT_DEPTH_COST = 3.0;
+// Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
+// profondeur : elle couterait 2 a 3 fois la precedente et le depasserait.
+constexpr double NEW_DEPTH_SHARE = 0.5;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
@@ -242,7 +245,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
             result.extension = extension_factor(best_move_changes, previous_score, score);
         }
         double now = elapsed_ms();
-        if (now >= std::min(soft_deadline * result.extension, hard_deadline_ms_)) break;
+        double target = std::min(soft_deadline * result.extension, hard_deadline_ms_);
+        if (now >= target) break;
+        // Avec une pendule, ne pas lancer une profondeur qui finirait loin
+        // apres le budget (avec movetime, on garde tout le temps impose).
+        if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
         if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline_ms_)

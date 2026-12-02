@@ -7,3 +7,4 @@ venv/
 .claude/settings.local.json
 data/
 engine/build/
+engine/build-dev/

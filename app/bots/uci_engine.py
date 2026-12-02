@@ -27,6 +27,8 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_ENGINE_PATH = os.environ.get(
     "CHESSBOT_ENGINE", str(_ROOT / "engine" / "build" / ("taudambot.exe" if os.name == "nt" else "taudambot"))
 )
+#: Version en cours de test, compilee avec `make BUILD=build-dev`.
+ENGINE_DEV_PATH = _ROOT / "engine" / "build-dev" / ("taudambot.exe" if os.name == "nt" else "taudambot")
 
 
 @dataclass

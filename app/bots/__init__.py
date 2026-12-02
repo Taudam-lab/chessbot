@@ -7,7 +7,7 @@ son nom a partir de cette liste.
 from app.bots.base import Bot
 from app.bots.minimax import MinimaxBot
 from app.bots.random_bot import RandomBot
-from app.bots.uci_engine import UciEngineBot
+from app.bots.uci_engine import ENGINE_DEV_PATH, UciEngineBot
 
 _REGISTRY: dict[str, Bot] = {
     bot.name: bot
@@ -32,6 +32,10 @@ _REGISTRY: dict[str, Bot] = {
         # Le moteur C++ de engine/, pilote en UCI (a compiler d'abord). Sans
         # `--tc`, il pense `time_budget` par coup comme les bots ci-dessus.
         UciEngineBot(name="cpp", label="Moteur C++ (UCI)"),
+        # Une version en cours de test, compilee a part
+        # (`make BUILD=build-dev`) : l'arene l'oppose a `cpp` sans toucher
+        # au binaire de reference.
+        UciEngineBot(name="cpp-dev", label="Moteur C++ (dev)", path=str(ENGINE_DEV_PATH)),
     )
 }
 
