@@ -1,6 +1,6 @@
 // Moteur UCI : l'executable que lance lichess-bot (ou toute interface UCI).
 //
-// Commandes gerees : uci, isready, ucinewgame, setoption (Hash), position
+// Commandes gerees : uci, isready, ucinewgame, setoption (Hash, EvalFile), position
 // (startpos / fen, suivi de moves), go (wtime btime winc binc movestogo
 // movetime depth infinite), stop, quit.
 //
@@ -25,6 +25,7 @@
 #include "bitboard.h"
 #include "eval.h"
 #include "movegen.h"
+#include "nnue.h"
 #include "position.h"
 #include "search.h"
 
@@ -146,6 +147,7 @@ public:
                 send(std::string("id name ") + ENGINE_NAME);
                 send(std::string("id author ") + ENGINE_AUTHOR);
                 send("option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024");
+                send("option name EvalFile type string default <empty>");
                 send("uciok");
             } else if (cmd == "isready") {
                 send("readyok");
@@ -192,6 +194,23 @@ private:
         if (name == "Hash" && !value.empty()) {
             int mb = std::atoi(value.c_str());
             if (mb >= 1 && mb <= 1024) searcher_.reset(new Searcher(mb));
+        } else if (name == "EvalFile") {
+            // Reseau NNUE ; vide (ou <empty>) : evaluation classique.
+            if (value.empty() || value == "<empty>") {
+                nnue::set_enabled(false);
+                log_line("evaluation classique");
+                return;
+            }
+            std::string error;
+            if (nnue::load(value, error)) {
+                nnue::set_enabled(true);
+                log_line("reseau NNUE charge : " + value);
+            } else {
+                log_line("reseau NNUE refuse (" + error + "), evaluation inchangee");
+                send("info string reseau NNUE refuse : " + error);
+            }
+            // La position courante a ete construite avec l'ancienne evaluation.
+            position_.refresh_accumulator();
         }
     }
 

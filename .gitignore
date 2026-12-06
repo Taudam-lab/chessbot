@@ -8,3 +8,4 @@ venv/
 data/
 engine/build/
 engine/build-dev/
+engine/build-native/

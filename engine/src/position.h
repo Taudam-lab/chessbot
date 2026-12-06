@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "bitboard.h"
+#include "nnue.h"
 
 namespace chess {
 
@@ -92,6 +93,13 @@ public:
     std::uint64_t key() const { return key_; }
     std::uint64_t compute_key() const;
 
+    // Accumulateur NNUE de la position (reseau actif seulement). Chaque coup
+    // note les pieces qui changent ; l'accumulateur n'est calcule qu'ici, a
+    // partir du dernier deja calcule. `refresh_accumulator` le recalcule de
+    // zero : a appeler si le reseau a change depuis la mise en place.
+    const nnue::Accumulator& accumulator() const;
+    void refresh_accumulator();
+
 private:
     struct Undo {
         int captured;
@@ -116,6 +124,18 @@ private:
     int fullmove_number_;
     std::uint64_t key_;
     std::vector<Undo> history_;
+
+    // Pile des accumulateurs, un etage par coup joue (coups nuls compris)
+    // depuis le dernier recalcul complet ; l'etage 0 est toujours calcule.
+    struct AccumulatorEntry {
+        nnue::Accumulator acc;
+        nnue::Delta delta;
+        bool computed;
+    };
+    mutable std::vector<AccumulatorEntry> acc_stack_;
+    int acc_top_ = 0;
+    bool tracking_ = false;  // vrai pendant make_move, reseau actif
+    void push_accumulator();
 };
 
 }  // namespace chess

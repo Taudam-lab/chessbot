@@ -2,7 +2,8 @@
 //
 // Meme bareme, memes constantes (generees dans eval_params.h), memes arrondis :
 // sur toute position, `evaluate` doit rendre exactement le score de la version
-// Python. `tools/check_engine.py` le verifie.
+// Python. `tools/check_engine.py` le verifie. Quand un reseau NNUE est charge
+// et actif (nnue.h), `evaluate` rend son score a la place.
 #pragma once
 
 #include "position.h"

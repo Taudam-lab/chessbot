@@ -23,7 +23,9 @@ Options :
   presque rien et gagne l'increment). Sert a mesurer l'apport d'un livre :
   `--book-a lichess-bot-service/book.bin` contre le meme bot sans livre.
 - `--eval-a FICHIER` / `--eval-b FICHIER` : remplace l'evaluation du bot par
-  une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`).
+  une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`),
+  ou, pour un moteur UCI (`cpp`, `cpp-dev`), par un reseau NNUE (`.bin` de
+  `tools/train_nnue768.py`, passe en option UCI `EvalFile`).
   Le reste du bot (recherche, gestion du temps) ne change pas : on mesure
   l'effet des seules constantes.
 
@@ -239,6 +241,10 @@ def _resolve_bot(name: str, eval_path: str | None = None, book_path: str | None 
         return BookBot(_resolve_bot(name, eval_path), book_path)
     if bot is None or eval_path is None:
         return bot
+    if hasattr(bot, "options") and eval_path.endswith(".bin"):
+        if not os.path.exists(eval_path):
+            raise SystemExit(f"Reseau introuvable : {eval_path}")
+        return replace(bot, options={**bot.options, "EvalFile": os.path.abspath(eval_path)})
     if not hasattr(bot, "evaluate_fn"):
         raise SystemExit(f"{name} n'a pas d'evaluation a remplacer")
     # Import tardif : l'arene reste utilisable sans ce module.

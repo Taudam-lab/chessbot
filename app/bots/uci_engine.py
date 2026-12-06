@@ -38,6 +38,8 @@ class UciEngineBot:
     path: str = DEFAULT_ENGINE_PATH
     #: Temps par coup sans pendule, en secondes (comme MinimaxBot).
     time_budget: float = 0.6
+    #: Options UCI envoyees au demarrage (ex. {"EvalFile": "data/nnue/net.bin"}).
+    options: dict[str, str] = field(default_factory=dict)
     _process: subprocess.Popen | None = field(default=None, init=False, repr=False, compare=False)
 
     def _send(self, command: str) -> None:
@@ -69,6 +71,8 @@ class UciEngineBot:
         )
         self._send("uci")
         self._read_until("uciok")
+        for name, value in self.options.items():
+            self._send(f"setoption name {name} value {value}")
         self._send("isready")
         self._read_until("readyok")
 

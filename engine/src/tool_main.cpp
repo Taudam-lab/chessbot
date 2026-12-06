@@ -8,7 +8,12 @@
 //   tool search <prof> [ms] [graine]
 //                                   meilleur coup, score, profondeur, noeuds,
 //                                   temps (ms) ; ms = 0 : pas de limite de temps
-//   tool bench [ms]                 vitesse de recherche sur quelques positions
+//   tool bench [ms] [reseau]        vitesse de recherche sur quelques positions
+//   tool nnue-eval <reseau>         score du reseau NNUE (camp au trait)
+//   tool nnue-check <reseau>        sur chaque position, compare aux feuilles
+//                                   d'un arbre de 3 demi-coups l'accumulateur
+//                                   mis a jour coup par coup a un recalcul complet :
+//                                   OK <noeuds> / ECART
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +25,7 @@
 #include "bitboard.h"
 #include "eval.h"
 #include "movegen.h"
+#include "nnue.h"
 #include "position.h"
 #include "search.h"
 
@@ -83,6 +89,54 @@ int run_search(int depth, double ms, std::uint64_t seed) {
     });
 }
 
+bool load_network(const char* path) {
+    std::string error;
+    if (nnue::load(path, error)) return true;
+    std::fprintf(stderr, "reseau refuse : %s\n", error.c_str());
+    return false;
+}
+
+// Parcourt l'arbre des coups legaux (coups nuls compris) et compare, aux
+// feuilles seulement, l'accumulateur a celui d'une position reconstruite depuis
+// sa FEN : les etages intermediaires restent a calculer, ce qui exerce la mise
+// a jour differee sur plusieurs coups d'affilee.
+bool same_accumulator_tree(Position& pos, int depth, std::uint64_t& nodes) {
+    ++nodes;
+    if (depth == 0) {
+        Position fresh;
+        fresh.set_fen(pos.fen());
+        const nnue::Accumulator& a = pos.accumulator();
+        const nnue::Accumulator& b = fresh.accumulator();
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < nnue::HIDDEN; ++i)
+                if (a.values[c][i] != b.values[c][i]) return false;
+        return true;
+    }
+    if (!pos.in_check()) {
+        pos.make_null_move();
+        bool ok = same_accumulator_tree(pos, depth - 1, nodes);
+        pos.unmake_null_move();
+        if (!ok) return false;
+    }
+    MoveList moves;
+    generate_legal(pos, moves);
+    for (Move m : moves) {
+        pos.make_move(m);
+        bool ok = same_accumulator_tree(pos, depth - 1, nodes);
+        pos.unmake_move(m);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+int run_nnue_check() {
+    return for_each_fen([](Position& pos) {
+        std::uint64_t nodes = 0;
+        bool ok = same_accumulator_tree(pos, 3, nodes);
+        std::printf("%s %s\n", ok ? "OK" : "ECART", num(nodes).c_str());
+    });
+}
+
 int run_bench(double ms) {
     const char* fens[] = {
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
@@ -110,7 +164,9 @@ int run_bench(double ms) {
 }
 
 int usage() {
-    std::fprintf(stderr, "usage : tool eval | captures | search <prof> [ms] [graine] | bench [ms]\n");
+    std::fprintf(stderr,
+                 "usage : tool eval | captures | search <prof> [ms] [graine] | bench [ms] [reseau]\n"
+                 "             | nnue-eval <reseau> | nnue-check <reseau>\n");
     return 2;
 }
 
@@ -126,6 +182,13 @@ int main(int argc, char** argv) {
     if (command == "search" && argc >= 3)
         return run_search(std::atoi(argv[2]), argc > 3 ? std::atof(argv[3]) : 0,
                           argc > 4 ? std::strtoull(argv[4], nullptr, 10) : 1);
-    if (command == "bench") return run_bench(argc > 2 ? std::atof(argv[2]) : 1500);
+    if (command == "bench") {
+        if (argc > 3 && !load_network(argv[3])) return 1;
+        return run_bench(argc > 2 ? std::atof(argv[2]) : 1500);
+    }
+    if ((command == "nnue-eval" || command == "nnue-check") && argc >= 3) {
+        if (!load_network(argv[2])) return 1;
+        return command == "nnue-eval" ? run_eval() : run_nnue_check();
+    }
     return usage();
 }

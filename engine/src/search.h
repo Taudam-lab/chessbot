@@ -27,6 +27,11 @@ struct SearchLimits {
     // recherche est coupee net. En millisecondes ; <= 0 = pas de limite.
     double soft_ms = 0;
     double hard_ms = 0;
+    // Memes limites en noeuds (0 = pas de limite) : une recherche limitee
+    // ainsi joue pareil quelle que soit la charge de la machine, ce que veut
+    // la generation de donnees (`datagen`).
+    std::uint64_t soft_nodes = 0;
+    std::uint64_t hard_nodes = 0;
     bool use_quiescence = true;
 };
 

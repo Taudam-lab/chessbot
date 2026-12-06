@@ -1,6 +1,6 @@
 # Moteur C++ de Taudambot.
 #
-#   make            compile build/perft et build/tool
+#   make            compile build/taudambot, build/perft, build/tool et build/datagen
 #   make test       suite perft de reference (profondeur 5)
 #
 # Sous Windows avec MinGW : mingw32-make (le compilateur doit etre dans le PATH,
@@ -17,11 +17,11 @@ ifeq ($(OS),Windows_NT)
   LDFLAGS += -static
 endif
 
-CORE := src/bitboard.cpp src/position.cpp src/movegen.cpp
+CORE := src/bitboard.cpp src/position.cpp src/movegen.cpp src/nnue.cpp
 ENGINE := $(CORE) src/eval.cpp src/search.cpp
 HEADERS := $(wildcard src/*.h)
 
-all: $(BUILD)/taudambot$(EXE) $(BUILD)/perft$(EXE) $(BUILD)/tool$(EXE)
+all: $(BUILD)/taudambot$(EXE) $(BUILD)/perft$(EXE) $(BUILD)/tool$(EXE) $(BUILD)/datagen$(EXE)
 
 # Le moteur UCI, lance par lichess-bot.
 $(BUILD)/taudambot$(EXE): $(ENGINE) src/uci_main.cpp $(HEADERS)
@@ -35,6 +35,11 @@ $(BUILD)/perft$(EXE): $(CORE) src/perft_main.cpp $(HEADERS)
 $(BUILD)/tool$(EXE): $(ENGINE) src/tool_main.cpp $(HEADERS)
 	@mkdir -p $(BUILD) 2>/dev/null || mkdir $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ $(ENGINE) src/tool_main.cpp $(LDFLAGS)
+
+# Generation de donnees pour le NNUE (parties du moteur contre lui-meme).
+$(BUILD)/datagen$(EXE): $(ENGINE) src/datagen_main.cpp $(HEADERS)
+	@mkdir -p $(BUILD) 2>/dev/null || mkdir $(BUILD)
+	$(CXX) $(CXXFLAGS) -o $@ $(ENGINE) src/datagen_main.cpp $(LDFLAGS)
 
 .PHONY: all test clean
 test: $(BUILD)/perft$(EXE)

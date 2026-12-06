@@ -148,6 +148,7 @@ std::uint64_t Searcher::next_random() {
 double Searcher::elapsed_ms() const { return (now_ticks() - start_ticks_) / 1000.0; }
 
 void Searcher::check_time() {
+    if (limits_.hard_nodes && nodes_ >= limits_.hard_nodes) throw TimeUp();
     // Lire l'horloge a chaque noeud couterait cher : on echantillonne.
     if (!(nodes_ & 1023) && (stop_requested_ || elapsed_ms() >= hard_deadline_ms_)) throw TimeUp();
 }
@@ -191,6 +192,8 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     start_ticks_ = now_ticks();
     limits_ = limits;
     pos_ = root;
+    // Au cas ou le reseau aurait change depuis la construction de `root`.
+    pos_.refresh_accumulator();
     nodes_ = 0;
     std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
@@ -244,6 +247,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
             best_move_changes = best_move_changes / 2 + (move != previous_move ? 1 : 0);
             result.extension = extension_factor(best_move_changes, previous_score, score);
         }
+        if (limits.soft_nodes && nodes_ >= limits.soft_nodes) break;
         double now = elapsed_ms();
         double target = std::min(soft_deadline * result.extension, hard_deadline_ms_);
         if (now >= target) break;

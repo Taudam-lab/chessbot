@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "eval_params.h"
+#include "nnue.h"
 
 namespace chess {
 
@@ -171,6 +172,7 @@ void init_eval() {
 }
 
 int evaluate(const Position& pos) {
+    if (nnue::active()) return nnue::evaluate(pos.accumulator(), pos.side_to_move());
     int common = 0;
     int phase = 0;
     for (int c = WHITE; c <= BLACK; ++c) {

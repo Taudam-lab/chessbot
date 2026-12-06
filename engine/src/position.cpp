@@ -91,6 +91,7 @@ void Position::set_fen(const std::string& fen) {
     for (int& piece : board_) piece = NO_PIECE;
     history_.clear();
     key_ = 0;
+    tracking_ = false;
 
     int file = 0, rank = 7;
     for (char c : placement) {
@@ -134,6 +135,7 @@ void Position::set_fen(const std::string& fen) {
     if (side_ == BLACK) key_ ^= zobrist().black_to_move;
     key_ ^= zobrist().castling[castling_];
     if (en_passant_ != NO_SQUARE) key_ ^= zobrist().en_passant_file[file_of(en_passant_)];
+    refresh_accumulator();
 }
 
 std::string Position::fen() const {
@@ -171,6 +173,7 @@ void Position::put_piece(int piece, int sq) {
     occupied_[color_of(piece)] |= bb;
     board_[sq] = piece;
     key_ ^= zobrist().piece_square[piece][sq];
+    if (tracking_) acc_stack_[acc_top_].delta.add(piece, sq);
 }
 
 void Position::remove_piece(int sq) {
@@ -180,6 +183,7 @@ void Position::remove_piece(int sq) {
     occupied_[color_of(piece)] &= ~bb;
     board_[sq] = NO_PIECE;
     key_ ^= zobrist().piece_square[piece][sq];
+    if (tracking_) acc_stack_[acc_top_].delta.sub(piece, sq);
 }
 
 void Position::move_piece(int from, int to) {
@@ -190,6 +194,34 @@ void Position::move_piece(int from, int to) {
     board_[from] = NO_PIECE;
     board_[to] = piece;
     key_ ^= zobrist().piece_square[piece][from] ^ zobrist().piece_square[piece][to];
+    if (tracking_) {
+        acc_stack_[acc_top_].delta.sub(piece, from);
+        acc_stack_[acc_top_].delta.add(piece, to);
+    }
+}
+
+void Position::refresh_accumulator() {
+    acc_top_ = 0;
+    if (acc_stack_.empty()) acc_stack_.resize(1);
+    acc_stack_[0].computed = nnue::active();
+    if (nnue::active()) nnue::refresh(acc_stack_[0].acc, board_);
+}
+
+void Position::push_accumulator() {
+    if (++acc_top_ == int(acc_stack_.size())) acc_stack_.emplace_back();
+    AccumulatorEntry& entry = acc_stack_[acc_top_];
+    entry.delta.adds = entry.delta.subs = 0;
+    entry.computed = false;
+}
+
+const nnue::Accumulator& Position::accumulator() const {
+    int i = acc_top_;
+    while (i > 0 && !acc_stack_[i].computed) --i;
+    for (++i; i <= acc_top_; ++i) {
+        nnue::apply(acc_stack_[i - 1].acc, acc_stack_[i].acc, acc_stack_[i].delta);
+        acc_stack_[i].computed = true;
+    }
+    return acc_stack_[acc_top_].acc;
 }
 
 bool Position::is_attacked(int sq, Color by) const {
@@ -209,6 +241,10 @@ void Position::make_move(Move m) {
     const Zobrist& z = zobrist();
     history_.push_back(Undo{NO_PIECE, castling_, en_passant_, halfmove_clock_, key_});
     Undo& undo = history_.back();
+    if (nnue::active()) {
+        push_accumulator();
+        tracking_ = true;
+    }
 
     int from = move_from(m), to = move_to(m), flag = move_flag(m);
     Color us = side_;
@@ -248,11 +284,13 @@ void Position::make_move(Move m) {
     if (us == BLACK) ++fullmove_number_;
     side_ = ~us;
     key_ ^= z.black_to_move;
+    tracking_ = false;
 }
 
 void Position::unmake_move(Move m) {
     const Undo undo = history_.back();
     history_.pop_back();
+    if (acc_top_ > 0) --acc_top_;
 
     side_ = ~side_;
     Color us = side_;
@@ -282,6 +320,7 @@ void Position::unmake_move(Move m) {
 void Position::make_null_move() {
     const Zobrist& z = zobrist();
     history_.push_back(Undo{NO_PIECE, castling_, en_passant_, halfmove_clock_, key_});
+    if (nnue::active()) push_accumulator();  // aucune piece ne bouge : copie du parent
     if (en_passant_ != NO_SQUARE) key_ ^= z.en_passant_file[file_of(en_passant_)];
     en_passant_ = NO_SQUARE;
     // Remis a zero (python-chess l'incremente) : une repetition « a travers »
@@ -294,6 +333,7 @@ void Position::make_null_move() {
 void Position::unmake_null_move() {
     const Undo undo = history_.back();
     history_.pop_back();
+    if (acc_top_ > 0) --acc_top_;
     side_ = ~side_;
     en_passant_ = undo.en_passant;
     halfmove_clock_ = undo.halfmove_clock;
