@@ -15,6 +15,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v4-moteur-cpp` | 01/12/2026 (image `v9` sur GCP, tag 22:23) | Moteur réécrit en C++ (`engine/`), même algorithme que la v3, environ 30 fois plus rapide | – | – |
 | `v4-livre-elite` | 02/12/2026 (image `v10`, 22:14) | Même moteur, livre d'ouvertures tiré de la Lichess Elite Database | – | – |
 | `v5-nnue` | 06/12/2026 (image `v11`, tag 12:02) | Évaluation par réseau NNUE (768 → 256×2 → 1) à la place de l'évaluation classique | – | – |
+| `v5-livre-best-move` | 06/12/2026 (image `v13`, tag 13:16 UTC) | Même moteur ; le livre joue toujours son coup de plus gros poids (`best_move`) au lieu d'un tirage pondéré | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -41,6 +42,7 @@ ci-dessous a disparu le 23/11/2026.
 | 02/12 | `v10` (commit `a26c8aa`) | Version `v4-livre-elite` : livre Lichess Elite |
 | 06/12 | `v11` (commit `16ea6cb`) | Version `v5-nnue` : réseau `net1.bin` chargé par l'option UCI `EvalFile` |
 | 06/12 | `v12` (commit `021965e`) | Même moteur (`v5-nnue`) ; matchmaking : défi après 1 min d'inactivité au lieu de 5, cadence Rapide ajoutée (10+1, 10+2, 10+5), plus de nouveau défi à un bot qui a refusé |
+| 06/12 | `v13` (commit `853dc28`) | Version `v5-livre-best-move` : `polyglot.selection: best_move` (même livre, même moteur, matchmaking de la `v12`) |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -291,6 +293,18 @@ Blancs, +54 −25 =21 ; avec les Noirs, +44 −32 =24. Le gain mêle la qualité
 le temps gagné à la pendule (un coup du livre ne coûte rien). Reste à mesurer contre l'ancien livre,
 qui est la vraie référence en production.
 
+**Choix du coup : `best_move` depuis le 2026-12-06 (image v13, tag `v5-livre-best-move`).** Jusque-là,
+lichess-bot tirait au sort parmi les coups du livre selon leurs poids (`weighted_random`) ; il joue
+désormais toujours le coup de plus gros poids (parties × score, en pratique le plus joué). Arène
+(`--book-select-a best`), 200 parties en 10+0.1 depuis la position initiale, NNUE `net1` des deux côtés,
+`best_move` contre `weighted_random` : **+73 −57 =70, 54,0 %, +28 Elo [95 % : −11 à +67]**, probabilité
+de 92 % que `best_move` soit meilleur, non significatif. Avec les Blancs, +40 −26 =34 ; avec les Noirs,
++33 −31 =36. Ce que l'arène ne mesure pas : le bot devient prévisible, et un adversaire déterministe
+peut rejouer la même partie contre lui. Le livre suivi toujours en tête mène à la Najdorf (des deux
+côtés), à l'Espagnole Berlin avec 4.d3, et contre 1.d4 2.c4 à …e6 (plus d'Est-Indienne, qui faisait
+0 V / 1 N / 6 D avec les Noirs sur les 400 parties précédentes) ; contre 1.Cf3 le bot retombe toutefois
+dans une Est-Indienne en fianchetto.
+
 ## Suivre les résultats
 
 ```bash
@@ -315,6 +329,8 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
   l'adversaire.
 - Mesurer l'effet du livre Elite sur Lichess (`lichess_stats stats Taudambot`, version `v4-livre-elite`), et dans
   l'arène contre l'ancien livre.
+- Suivre `v5-livre-best-move` sur Lichess : score, parties rejouées à l'identique contre un même bot ; revenir à
+  `weighted_random` (ou relever `--min-share`) si le bot se fait piéger dans une ligne.
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
 - NNUE : suivre la v5 sur Lichess (défaites au temps en bullet) ; mesurer en cadence plus lente (60+1) sur GCP ;
   deuxième génération de données jouées avec `net1` (`datagen --net`), en ajoutant les 16 M de positions non
