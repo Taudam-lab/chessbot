@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **01/12/2026**.
+État au **06/12/2026**.
 
 ## Résumé
 
@@ -13,6 +13,8 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v2-pypy-warmup` | 20/09/2026 (image `v5`, tag 15:43) | Moteur sous PyPy, chauffe du JIT, gestion de l'incrément, `move_overhead` 2000 → 1000 ms | 6 | 83,3 % (5 V / 0 N / 1 D) |
 | `v3-pions-captures` | 29/11/2026 (image `v8` sur GCP, tag 22:34) | Structure de pions dans l'évaluation, générateur de captures maison pour la quiescence | – | – |
 | `v4-moteur-cpp` | 01/12/2026 (image `v9` sur GCP, tag 22:23) | Moteur réécrit en C++ (`engine/`), même algorithme que la v3, environ 30 fois plus rapide | – | – |
+| `v4-livre-elite` | 02/12/2026 (image `v10`, 22:14) | Même moteur, livre d'ouvertures tiré de la Lichess Elite Database | – | – |
+| `v5-nnue` | 06/12/2026 (image `v11`, tag 12:02) | Évaluation par réseau NNUE (768 → 256×2 → 1) à la place de l'évaluation classique | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -36,6 +38,8 @@ ci-dessous a disparu le 23/11/2026.
 | 27/11 | `v7` (commit `cae88e5`) | Premier déploiement sur GCP |
 | 29/11 | `v8` (commit `551db83`) | Version `v3-pions-captures` |
 | 01/12 | `v9` (commit `eab0f4d`) | Version `v4-moteur-cpp` : moteur C++, PyPy retiré de l'image |
+| 02/12 | `v10` (commit `a26c8aa`) | Version `v4-livre-elite` : livre Lichess Elite |
+| 06/12 | `v11` (commit `16ea6cb`) | Version `v5-nnue` : réseau `net1.bin` chargé par l'option UCI `EvalFile` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -182,21 +186,61 @@ Arène, 40 parties en 30+0.3 avec les ouvertures du livre, moteur C++ contre la 
 environ deux fois plus lente que sous PyPy) : **38 V / 1 N / 1 D, 96,2 %**, au moins +400 Elo. Sur Lichess,
 face à des adversaires variés, on attend plutôt +200 à +400 Elo : à vérifier sur au moins 100 parties.
 
-## Expérience non déployée : le NNUE
+## v5 — `v5-nnue`
 
-Un réseau HalfKP (128×2-32-32, PyTorch) entraîné sur 1,5 million de positions de la base d'évaluations Lichess
-(`data/nnue_1500k.pt`) a été comparé à `evaluate()`.
+Image `chessbot-lichess-bot:v11` (commit `16ea6cb`). La recherche est celle de la v4 ; l'évaluation classique est
+remplacée par un réseau NNUE, `lichess-bot-service/net1.bin`, chargé par l'option UCI `EvalFile` de `config.yml`.
+Si le réseau ne se charge pas, le moteur le dit sur stderr et garde l'évaluation classique.
 
-| | `evaluate()` | NNUE (1,5 M) |
-|---|---|---|
-| RMSE contre Stockfish (50 000 positions hors entraînement) | 375 cp | **307 cp** |
-| Signe correct (Stockfish à plus de 100 cp d'écart) | 75,9 % | **82,9 %** |
-| Arène à profondeur fixe 3, 10 parties | **10 victoires** | 0 |
+### Le réseau
 
-Le NNUE évalue mieux les positions déjà décidées mais joue beaucoup moins bien : retirer une dame adverse ne lui
-fait gagner que +47 cp en moyenne (bruit de ±174), contre +898 pour `evaluate()`. Cause probable : sans
-features indépendantes de la case du roi, il n'apprend pas correctement la valeur du matériel. Il n'est pas
-déployé. Piste : lui faire apprendre la correction à ajouter à `evaluate()` plutôt que le score entier.
+- **Architecture** : 768 entrées (pièce × case, plateau retourné pour les Noirs, sans dépendance à la case du
+  roi), 256 neurones par perspective aux poids partagés, SCReLU, une sortie. Quantifié en int16 (`engine/src/nnue.*`).
+  L'accumulateur est mis à jour de façon différée : chaque coup note les pièces qui changent, le calcul se fait au
+  moment d'évaluer.
+- **Données** : 64,9 M de positions tirées de parties du moteur v4 contre lui-même, à 5 000 nœuds par coup, après
+  8 ou 9 demi-coups au hasard (`engine/build/datagen`). Seules les positions calmes sont gardées, avec le score de
+  la recherche et le résultat de la partie. Générées en 4 h sur une VM Spot c2d-highcpu-16
+  (`tools/gcp_datagen.sh`, environ 0,50 $).
+- **Entraînement** (`tools/train_nnue768.py`) : cible = 0,7 × sigmoid(score / 400) + 0,3 × résultat, 6 époques sur
+  48,9 M de positions (les 96 premières tranches), environ 28 000 positions/s sur le CPU du portable.
+  Perte de validation : 0,0119 après une époque, **0,0115** à la fin ; l'évaluation classique fait 0,0143 sur la
+  même mesure.
+
+### Vérifications
+
+- Évaluation entière du moteur identique à celle recalculée en numpy depuis le fichier exporté (2 438 positions).
+- Accumulateur différé identique à un recalcul complet aux feuilles d'arbres de 3 demi-coups, coups nuls compris
+  (`tool nnue-check`).
+- Sans réseau chargé : perft et `tools/check_engine.py` inchangés.
+- Dans l'image v11 : réseau chargé au démarrage par lichess-bot (`reseau NNUE charge`).
+
+### Mesures
+
+Arène en 10+0.1, ouvertures du livre de l'arène, moteur compilé en `-march=native`, réseau contre le même moteur
+avec l'évaluation classique :
+
+| Réseau | Parties | Résultat (V / N / D) | Score | Elo |
+|---|---|---|---|---|
+| Test local, 250 000 positions | 60 | 3 / 1 / 56 | 5,8 % | −483 |
+| `net1`, après 1 époque | 60 | 36 / 9 / 15 | 67,5 % | +127 [+47 ; +223] |
+| **`net1`, 6 époques (déployé)** | 200 | **158 / 25 / 17** | **85,2 %** | **+305 [+252 ; +372]** |
+
+Le réseau test, entraîné sur 2 500 parties, avait appris ses parties par cœur : c'est le volume de données qui a
+fait la différence.
+
+Vitesse : avec le réseau, la recherche est 1,9 fois plus lente sur le portable (`-march=native`), mais seulement
+12 % plus lente dans l'image v11 sur la machine de Cloud Build (2,47 M contre 2,81 M nœuds/s, profondeur 12 dans
+les deux cas). Le réseau a perdu 3 parties au temps sur 200 dans l'arène en 10+0.1 : à surveiller en bullet sur
+Lichess.
+
+### Le premier prototype (septembre, non déployé)
+
+Un réseau HalfKP (128×2-32-32, PyTorch, évalué en Python) entraîné sur 1,5 million d'évaluations Stockfish du dump
+Lichess perdait toutes ses parties, même à profondeur égale (10 sur 10 à profondeur 3) : retirer une dame adverse
+ne lui faisait gagner que +47 cp en moyenne, contre +898 pour `evaluate()`. Ses entrées dépendaient toutes de la
+case du roi, et 1,5 M de positions ne suffisaient pas à apprendre la valeur du matériel pour chaque case. Le
+réseau `net1` donne +1 100 cp pour la dame.
 
 ## Livre d'ouvertures
 
@@ -271,5 +315,6 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 - Mesurer l'effet du livre Elite sur Lichess (`lichess_stats stats Taudambot`, version `v4-livre-elite`), et dans
   l'arène contre l'ancien livre.
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
-- NNUE : essai de la correction résiduelle (Stockfish − `evaluate()`), sans intention de déployer avant qu'il
-  gagne en arène.
+- NNUE : suivre la v5 sur Lichess (défaites au temps en bullet) ; mesurer en cadence plus lente (60+1) sur GCP ;
+  deuxième génération de données jouées avec `net1` (`datagen --net`), en ajoutant les 16 M de positions non
+  utilisées par `net1`.
