@@ -46,9 +46,13 @@ engine:
     gaviota:
       enabled: false
 
-  # Le moteur annonce une seule option, Hash (16 Mo par defaut). La table est
-  # videe a chaque coup : une table plus grande couterait plus cher a vider
-  # qu'elle ne rapporterait en bullet. uci_options reste donc vide.
+  # Hash reste a 16 Mo par defaut : la table est videe a chaque coup, une table
+  # plus grande couterait plus cher a vider qu'elle ne rapporterait en bullet.
+  # EvalFile : reseau NNUE (engine/src/nnue.*, entraine par
+  # tools/train_nnue768.py), copie dans l'image par le Dockerfile. S'il ne se
+  # charge pas, le moteur garde l'evaluation classique et le dit sur stderr.
+  uci_options:
+    EvalFile: /lichess-bot/engines/net1.bin
 
   silence_stderr: false
 

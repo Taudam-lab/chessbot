@@ -44,5 +44,8 @@ COPY --from=engine /engine/build/taudambot /lichess-bot/engines/taudambot
 
 COPY lichess-bot-service/config.yml /lichess-bot/config.yml
 COPY lichess-bot-service/book.bin /lichess-bot/engines/book.bin
+# Reseau NNUE (data/nnue/net1.bin, cf. VERSIONS.md), charge par l'option UCI
+# EvalFile de config.yml.
+COPY lichess-bot-service/net1.bin /lichess-bot/engines/net1.bin
 
 CMD ["python3", "lichess-bot.py"]
