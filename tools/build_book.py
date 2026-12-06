@@ -222,7 +222,8 @@ def build_entries_from_games(
             for raw_move, games, total in moves
             if total / games >= position_score - max_score_drop and games >= min_share * position_games
         ]
-        scale = min(1.0, _MAX_WEIGHT / max(weight for _, weight in kept))
+        # Tous les coups gardes peuvent avoir un score nul sur un petit echantillon.
+        scale = min(1.0, _MAX_WEIGHT / max(max(weight for _, weight in kept), 1e-9))
         entries.extend((key, raw_move, max(1, round(weight * scale))) for raw_move, weight in kept)
     return entries
 
@@ -266,7 +267,7 @@ def main() -> None:
         default=20,
         help="profondeur du livre en demi-coups (lichess-bot : max_depth=10 coups = 20 demi-coups)",
     )
-    parser.add_argument("--min-games", type=int, default=50, help="parties minimum pour garder un coup")
+    parser.add_argument("--min-games", type=int, default=10, help="parties minimum pour garder un coup")
     parser.add_argument(
         "--max-score-drop",
         type=float,

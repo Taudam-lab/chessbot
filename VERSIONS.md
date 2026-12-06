@@ -43,6 +43,8 @@ ci-dessous a disparu le 23/11/2026.
 | 06/12 | `v11` (commit `16ea6cb`) | Version `v5-nnue` : réseau `net1.bin` chargé par l'option UCI `EvalFile` |
 | 06/12 | `v12` (commit `021965e`) | Même moteur (`v5-nnue`) ; matchmaking : défi après 1 min d'inactivité au lieu de 5, cadence Rapide ajoutée (10+1, 10+2, 10+5), plus de nouveau défi à un bot qui a refusé |
 | 06/12 | `v13` (commit `853dc28`) | Version `v5-livre-best-move` : `polyglot.selection: best_move` (même livre, même moteur, matchmaking de la `v12`) |
+| 06/12 | `v14` (commit `28cde81`) | Même moteur et même livre ; parties classées uniquement (`challenge.modes: [rated]`, `matchmaking.challenge_mode: rated`) |
+| 06/12 | `v15` | Même moteur ; livre reconstruit avec `--min-games 10` au lieu de 50 |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -304,6 +306,20 @@ peut rejouer la même partie contre lui. Le livre suivi toujours en tête mène 
 côtés), à l'Espagnole Berlin avec 4.d3, et contre 1.d4 2.c4 à …e6 (plus d'Est-Indienne, qui faisait
 0 V / 1 N / 6 D avec les Noirs sur les 400 parties précédentes) ; contre 1.Cf3 le bot retombe toutefois
 dans une Est-Indienne en fianchetto.
+
+**Seuil abaissé à 10 parties depuis le 2026-12-06 (image v15).** Même source, `--min-games 10` (nouvelle
+valeur par défaut de `tools/build_book.py`) : 56 303 coups sur 43 262 positions (880 Ko). Le seuil limitait
+peu le livre : rejoué sur les 400 dernières parties du bot, il en sortait parce que l'adversaire jouait un
+coup absent dans 72 parties avec le seuil 50, 46 avec 10 (41 avec 5, pour un livre deux fois plus gros).
+Sur les 24 parties jouées en `best_move`, le livre aurait fourni 6,5 coups par partie au lieu de 6,1. Le
+coup principal ne change que dans 20 des 3 785 positions déjà couvertes que le bot a rencontrées. Gain
+attendu : surtout du temps à la pendule après une déviation rare de l'adversaire ; non mesurable en arène
+(qui ne reproduit pas ces déviations). Les coups vraiment exotiques (1.e4 a5, 1.e4 Ca6) restent hors livre.
+
+Bilan des ouvertures sur les 696 dernières parties classées (score comparé au score attendu d'après les
+classements) : avant le livre Elite, le moteur choisissait lui-même 1.Cc3 avec les Blancs (48 parties,
+−8,5 points) et 1.e4 Cc6 avec les Noirs (64 parties, −16 points). Ces coups ont disparu depuis le livre
+Elite, et sur ses 139 parties le bot score au-dessus de l'attendu quel que soit le moment où il sort du livre.
 
 ## Suivre les résultats
 
