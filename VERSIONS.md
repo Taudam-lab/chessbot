@@ -40,6 +40,7 @@ ci-dessous a disparu le 23/11/2026.
 | 01/12 | `v9` (commit `eab0f4d`) | Version `v4-moteur-cpp` : moteur C++, PyPy retiré de l'image |
 | 02/12 | `v10` (commit `a26c8aa`) | Version `v4-livre-elite` : livre Lichess Elite |
 | 06/12 | `v11` (commit `16ea6cb`) | Version `v5-nnue` : réseau `net1.bin` chargé par l'option UCI `EvalFile` |
+| 06/12 | `v12` (commit `021965e`) | Même moteur (`v5-nnue`) ; matchmaking : défi après 1 min d'inactivité au lieu de 5, cadence Rapide ajoutée (10+1, 10+2, 10+5), plus de nouveau défi à un bot qui a refusé |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
