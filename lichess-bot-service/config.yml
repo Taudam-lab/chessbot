@@ -90,8 +90,7 @@ challenge:
     - blitz
     - rapid
     - classical
-  modes:
-    - casual
+  modes:                           # parties classees uniquement (pas de casual)
     - rated
   bullet_requires_increment: false
   max_simultaneous_games_per_user: 5
@@ -119,6 +118,6 @@ matchmaking:
     - 5
   opponent_rating_difference: 300
   rating_preference: "none"
-  challenge_mode: "random"
+  challenge_mode: "rated"          # ne propose que des parties classees
   challenge_filter: "coarse"       # ne redefie pas un bot qui a refuse
   include_challenge_block_list: false
