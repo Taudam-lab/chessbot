@@ -105,15 +105,19 @@ matchmaking:
   allow_matchmaking: true
   allow_during_games: false
   challenge_variant: "random"
-  challenge_timeout: 5             # Lance un defi apres 5 min d'inactivite.
+  challenge_timeout: 1             # Lance un defi apres 1 min d'inactivite.
+  # Temps de base et increment tires au hasard, independamment : 600 s donne
+  # une partie Rapide (10+1, 10+2, 10+5), les autres du bullet ou du blitz.
   challenge_initial_time:
     - 60
     - 180
+    - 600
   challenge_increment:
     - 1
     - 2
+    - 5
   opponent_rating_difference: 300
   rating_preference: "none"
   challenge_mode: "random"
-  challenge_filter: "none"
+  challenge_filter: "coarse"       # ne redefie pas un bot qui a refuse
   include_challenge_block_list: false
