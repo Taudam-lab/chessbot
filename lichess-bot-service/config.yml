@@ -60,7 +60,10 @@ engine:
 abort_time: 30
 fake_think_time: false
 rate_limiting_delay: 0
-move_overhead: 1000
+# Marge retiree de la pendule annoncee au moteur. Mesure du 07/12 sur 18 700 coups
+# (moteur C++) : Lichess facture en mediane 40 ms de plus que la recherche,
+# 100 ms au 99e centile, 270 ms au 99,9e (quelques pics rares de 1 a 2 s).
+move_overhead: 500
 max_takebacks_accepted: 0
 quit_after_all_games_finish: false
 

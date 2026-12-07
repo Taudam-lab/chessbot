@@ -49,6 +49,7 @@ ci-dessous a disparu le 23/11/2026.
 | 06/12 | `v15` | Même moteur ; livre reconstruit avec `--min-games 10` au lieu de 50 |
 | 07/12 | `v16` (commit `3a48686`) | Version `v6-elagage` : élagages de la recherche et gestion du temps (voir plus bas) |
 | 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
+| 07/12 | `v18` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -370,6 +371,20 @@ classements) : avant le livre Elite, le moteur choisissait lui-même 1.Cc3 avec 
 −8,5 points) et 1.e4 Cc6 avec les Noirs (64 parties, −16 points). Ces coups ont disparu depuis le livre
 Elite, et sur ses 139 parties le bot score au-dessus de l'attendu quel que soit le moment où il sort du livre.
 
+## Latence et `move_overhead`
+
+`move_overhead` est une marge que lichess-bot retire de la pendule annoncée au moteur, en plus du temps écoulé
+depuis la réception du coup adverse (déjà décompté). Elle ne s'additionne pas d'un coup à l'autre : elle ne
+change le temps de réflexion que d'environ `marge / 25` par coup, et compte surtout quand la pendule est presque
+vide, car la limite dure du moteur est la moitié du temps restant.
+
+Mesure du 2026-12-07, sur les journaux Cloud Logging du moteur C++ (424 parties, 18 700 coups depuis le
+01/12) : temps facturé par Lichess (écart de pendule entre deux coups + incrément) moins temps de recherche
+du moteur. **Médiane 40 ms, 99e centile 100 ms, 99,9e centile 270 ms**, quelques pics isolés de 1 à 2 s.
+La marge passe donc de 1 000 à 500 ms (image `v18`). Sur 461 parties depuis le 01/12, 2 défaites au temps
+(`BN5t1nAp` le 02/12, `G6FKfiB4` le 04/12), toutes deux avec l'ancienne gestion du temps (le bot jouait sur
+l'incrément avec 5 à 9 s à la pendule), pas à cause de la latence.
+
 ## Suivre les résultats
 
 ```bash
@@ -382,8 +397,7 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 
 ## À faire
 
-- Suivre la v4 sur Lichess (score, défaites au temps en bullet) ; `move_overhead` (1 000 ms) pourra sans doute
-  baisser, le moteur démarrant désormais instantanément.
+- Suivre la v4 sur Lichess (score, défaites au temps en bullet).
 - Prochaines améliorations du moteur C++ : table de transposition conservée d'un coup à l'autre, élagages
   (reverse futility, late move pruning, fenêtres d'aspiration), à valider dans l'arène contre la v4.
 - Accumuler des parties en v3 et vérifier en bullet que la pendule ne se vide pas (voir les défaites au temps de
