@@ -18,6 +18,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v5-livre-best-move` | 06/12/2026 (image `v13`, tag 13:16 UTC) | Même moteur ; le livre joue toujours son coup de plus gros poids (`best_move`) au lieu d'un tirage pondéré | – | – |
 | `v6-elagage` | 07/12/2026 (image `v16`, tag 20:47) | Reverse futility, futility et null move adaptatif dans la recherche ; part de la pendule selon l'avancement de la partie. +191 Elo en arène contre la `v15` | – | – |
 | `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
+| `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -50,6 +51,7 @@ ci-dessous a disparu le 23/11/2026.
 | 07/12 | `v16` (commit `3a48686`) | Version `v6-elagage` : élagages de la recherche et gestion du temps (voir plus bas) |
 | 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
 | 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
+| 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -287,6 +289,32 @@ continuation) : à retenter après avoir amélioré le tri des coups.
 Vérification finale, moteur de la `v16` (élagages + gestion du temps) contre celui de la `v15`, 200 parties en
 10+0.1 : **121 V / 58 N / 21 D, +191 Elo [+150 ; +238]**, aucune défaite au temps. Journaux :
 `data/arena_elagage_*.log` et `data/arena_v16_vs_v15.log`.
+
+## v7 — `v7-ponder`
+
+Image `chessbot-lichess-bot:v20` (commit `5cdd4ac`). Même réseau, même livre et même `move_overhead` que la
+`v19`. Le moteur réfléchit pendant que l'adversaire joue (`engine.ponder: true` dans la config de lichess-bot) :
+
+- après son coup, il annonce la réponse attendue (`bestmove X ponder Y`, deuxième coup de la variante
+  principale) ; lichess-bot lui fait alors chercher la position après Y (`go ponder`), pendule arrêtée, sans
+  limite de profondeur ;
+- si l'adversaire joue Y (`ponderhit`), la recherche continue : le coup part aussitôt si le temps déjà réfléchi
+  dépasse la limite souple, sinon la limite dure est comptée depuis le `ponderhit` ;
+- sinon (`stop`), la recherche repart de la position réelle.
+
+Le processeur de la VM, inoccupé pendant le coup adverse, sert ainsi à chercher. lichess-bot ne réfléchit pas sur
+le premier coup de la partie. L'arène sait faire réfléchir un moteur sur le temps adverse (bot `cpp-dev-ponder`,
+qui demande un cœur libre par moteur : `--workers` = la moitié des cœurs).
+
+Mesure sur GCP, moteur avec ponder contre le moteur de la `v16` sans ponder, 10+0.1, ouvertures du livre,
+4 parties en parallèle (c2d-highcpu-16) : **142 V / 150 N / 71 D sur 363 parties, +69 Elo [+42 ; +97]**, aucune
+défaite au temps (match arrêté avant 400 parties, le résultat étant stable depuis 150 parties). Journal :
+`data/arena_ponder_vs_v16.log`. Sur Lichess, face à des adversaires qui réfléchissent plus ou moins longtemps,
+on attend plutôt +30 à +50 Elo.
+
+Piste liée, non concluante seule : garder la table de transposition d'un coup à l'autre (branche
+`tt-persistante`), à égalité après 136 parties contre la `v16`. Avec le ponder, elle pourrait servir quand
+l'adversaire ne joue pas le coup attendu.
 
 ## Livre d'ouvertures
 
