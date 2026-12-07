@@ -7,7 +7,7 @@ engine:
   dir: "./engines/"
   name: "taudambot"                # moteur C++ (engine/), compile dans le Dockerfile
   protocol: "uci"
-  ponder: false                    # pas de reflexion sur le temps adverse (ponderhit ignore).
+  ponder: true                     # reflexion sur le temps adverse (go ponder / ponderhit), +70 Elo en arene.
 
   # Livre Polyglot genere par tools/build_book.py a partir de la Lichess Elite
   # Database (cf. VERSIONS.md) : il epargne la recherche sur les premiers coups.

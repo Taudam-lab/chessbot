@@ -178,10 +178,29 @@ std::uint64_t Searcher::next_random() {
 
 double Searcher::elapsed_ms() const { return (now_ticks() - start_ticks_) / 1000.0; }
 
+// Limite dure : depuis le debut de la recherche, ou depuis le ponderhit pour
+// une recherche lancee en reflexion (le temps d'avant ne coutait rien).
+double Searcher::hard_deadline() const {
+    return ponder_search_ ? ponderhit_ms_ + hard_deadline_ms_ : hard_deadline_ms_;
+}
+
+// Prend acte d'un ponderhit. Si l'on a deja reflechi plus longtemps que la
+// limite souple, le coup est pret : on arrete tout de suite.
+void Searcher::poll_ponderhit() {
+    if (!ponder_search_ || ponderhit_ms_ >= 0 || pondering_) return;
+    ponderhit_ms_ = elapsed_ms();
+    if (ponderhit_ms_ >= soft_deadline_ms_) ponder_stop_ = true;
+}
+
 void Searcher::check_time() {
     if (limits_.hard_nodes && nodes_ >= limits_.hard_nodes) throw TimeUp();
     // Lire l'horloge a chaque noeud couterait cher : on echantillonne.
-    if (!(nodes_ & 1023) && (stop_requested_ || elapsed_ms() >= hard_deadline_ms_)) throw TimeUp();
+    if (nodes_ & 1023) return;
+    if (stop_requested_) throw TimeUp();
+    poll_ponderhit();
+    if (ponder_stop_) throw TimeUp();
+    if (ponder_search_ && ponderhit_ms_ < 0) return;  // encore en reflexion : pas de pendule
+    if (elapsed_ms() >= hard_deadline()) throw TimeUp();
 }
 
 Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
@@ -226,6 +245,9 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     // Au cas ou le reseau aurait change depuis la construction de `root`.
     pos_.refresh_accumulator();
     nodes_ = 0;
+    ponder_search_ = pondering_;
+    ponderhit_ms_ = -1;
+    ponder_stop_ = false;
     std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
@@ -244,8 +266,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     const double infinite = std::numeric_limits<double>::infinity();
     hard_deadline_ms_ = limits.hard_ms > 0 ? limits.hard_ms : infinite;
     double soft_deadline = limits.soft_ms > 0 ? std::min(limits.soft_ms, hard_deadline_ms_) : hard_deadline_ms_;
+    soft_deadline_ms_ = soft_deadline;
 
     Move best_move = NO_MOVE;
+    // Variante de la derniere profondeur terminee : son coup et le suivant.
+    Move pv_move = NO_MOVE, ponder_move = NO_MOVE;
     double best_move_changes = 0;
     int stable_depths = 0;  // profondeurs consecutives sans changement du meilleur coup
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
@@ -267,8 +292,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         best_move = move;
         result.score = score;
         result.depth = depth;
+        std::vector<Move> pv = principal_variation(move, depth);
+        pv_move = move;
+        ponder_move = pv.size() >= 2 ? pv[1] : NO_MOVE;
         if (on_iteration) {
-            SearchInfo info{depth, score, nodes_, elapsed_ms(), principal_variation(move, depth)};
+            SearchInfo info{depth, score, nodes_, elapsed_ms(), pv};
             on_iteration(info);
         }
 
@@ -281,21 +309,30 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
             result.extension = extension_factor(best_move_changes, stable_depths, previous_score, score);
         }
         if (limits.soft_nodes && nodes_ >= limits.soft_nodes) break;
+        poll_ponderhit();
+        if (ponder_stop_) break;
+        // En reflexion, la pendule ne court pas : on approfondit.
+        if (ponder_search_ && ponderhit_ms_ < 0) continue;
         double now = elapsed_ms();
-        double target = std::min(soft_deadline * result.extension, hard_deadline_ms_);
+        double target = std::min(soft_deadline * result.extension, hard_deadline());
         if (now >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
         if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
-        if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline_ms_)
+        if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
             break;
     }
 
     result.best = best_move != NO_MOVE ? best_move : legal.moves[0];
+    // Le coup de reflexion n'a de sens que dans la variante du coup joue : un
+    // meilleur coup trouve en cours de profondeur interrompue n'en a pas de
+    // sure (et apres l'interruption, pos_ n'est plus la racine).
+    result.ponder = result.best == pv_move ? ponder_move : NO_MOVE;
     result.nodes = nodes_;
     result.elapsed_ms = elapsed_ms();
+    if (ponder_search_) result.pondered_ms = ponderhit_ms_ >= 0 ? ponderhit_ms_ : result.elapsed_ms;
     return result;
 }
 

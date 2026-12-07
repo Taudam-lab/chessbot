@@ -36,6 +36,8 @@ _REGISTRY: dict[str, Bot] = {
         # (`make BUILD=build-dev`) : l'arene l'oppose a `cpp` sans toucher
         # au binaire de reference.
         UciEngineBot(name="cpp-dev", label="Moteur C++ (dev)", path=str(ENGINE_DEV_PATH)),
+        # La meme, qui reflechit sur le temps adverse (lichess-bot `ponder`).
+        UciEngineBot(name="cpp-dev-ponder", label="Moteur C++ (dev, ponder)", path=str(ENGINE_DEV_PATH), ponder=True),
     )
 }
 
