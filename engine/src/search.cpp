@@ -23,10 +23,19 @@ namespace {
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 
-constexpr int NULL_MOVE_REDUCTION = 2;
-// La recherche reduite doit garder au moins un demi-coup reel, sinon un
-// sacrifice gagnant passerait pour une catastrophe.
-constexpr int NULL_MOVE_MIN_DEPTH = NULL_MOVE_REDUCTION + 2;
+// Null move : reduction 3 + profondeur / 4 (mesure en arene : +52 Elo contre
+// une reduction fixe de 2 a partir de la profondeur 4).
+constexpr int NULL_MOVE_MIN_DEPTH = 3;
+constexpr int NULL_MOVE_BASE_REDUCTION = 3;
+constexpr int NULL_MOVE_DEPTH_DIVISOR = 4;
+// Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
+constexpr int RFP_MAX_DEPTH = 6;
+constexpr int RFP_MARGIN = 80;
+// Futility des coups calmes jusqu'a la profondeur 3, marge 80 + 100 par
+// demi-coup (+63 Elo). Ensemble, les trois : +199 Elo (VERSIONS.md).
+constexpr int FUTILITY_MAX_DEPTH = 3;
+constexpr int FUTILITY_BASE = 80;
+constexpr int FUTILITY_MARGIN = 100;
 constexpr int LMR_MIN_MOVE = 3;
 constexpr int LMR_DEEP_MOVE = 6;
 
@@ -334,6 +343,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     if (is_draw()) return 0;
     if (ply >= KILLER_SLOTS - 1) return evaluate(pos_);
 
+    // Noeud PV : fenetre ouverte, son score exact compte. Les elagages
+    // risques sont reserves aux autres noeuds (fenetre nulle).
+    const bool pv = beta - alpha > 1;
     const std::uint64_t key = pos_.key();
     Move tt_move = NO_MOVE;
     if (const TTEntry* entry = probe(key)) {
@@ -353,13 +365,22 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
 
     const bool in_check = pos_.in_check();
+    const int static_eval = in_check ? -INFINITE_SCORE : evaluate(pos_);
 
-    // Null move : on cede le trait. Interdit en echec, et desactive quand le
-    // camp au trait n'a que des pions (zugzwang).
-    if (depth >= NULL_MOVE_MIN_DEPTH && !in_check && ply > 0 && beta < MATE_THRESHOLD &&
+    // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
+    // camp au trait resterait au-dessus de beta.
+    if (!pv && !in_check && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
+        static_eval - RFP_MARGIN * depth >= beta)
+        return static_eval;
+
+    // Null move : on cede le trait. Hors PV, interdit en echec, inutile si
+    // l'eval statique est deja sous beta, et desactive quand le camp au trait
+    // n'a que des pions (zugzwang).
+    if (!pv && depth >= NULL_MOVE_MIN_DEPTH && !in_check && beta < MATE_THRESHOLD && static_eval >= beta &&
         pos_.has_non_pawn_material()) {
+        const int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
         pos_.make_null_move();
-        int score = -negamax(depth - 1 - NULL_MOVE_REDUCTION, -beta, -beta + 1, ply + 1);
+        int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
     }
@@ -382,9 +403,20 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
             continue;
         }
         const int index = legal_count++;
+        const bool gives_check = pos_.in_check();
+        const bool quiet = !capture && !is_promotion(m);
+
+        // Futility : pres des feuilles, hors PV, un coup calme sans echec ne
+        // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
+        // Seulement apres un premier coup cherche, et si on n'est pas mate.
+        if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
+            depth <= FUTILITY_MAX_DEPTH && static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) {
+            pos_.unmake_move(m);
+            continue;
+        }
 
         // Extension d'echec : une sequence forcee ne doit pas etre tronquee.
-        const int extension = (pos_.in_check() && ply < MAX_PLY - 8) ? 1 : 0;
+        const int extension = (gives_check && ply < MAX_PLY - 8) ? 1 : 0;
         const int new_depth = depth - 1 + extension;
         int score;
         if (index == 0) {
@@ -392,8 +424,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
-            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && !capture &&
-                !is_promotion(m))
+            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet)
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
             score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1);
             if (reduction && score > alpha) score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1);
