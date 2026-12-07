@@ -49,7 +49,7 @@ ci-dessous a disparu le 23/11/2026.
 | 06/12 | `v15` | Même moteur ; livre reconstruit avec `--min-games 10` au lieu de 50 |
 | 07/12 | `v16` (commit `3a48686`) | Version `v6-elagage` : élagages de la recherche et gestion du temps (voir plus bas) |
 | 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
-| 07/12 | `v18` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
+| 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -381,7 +381,7 @@ vide, car la limite dure du moteur est la moitié du temps restant.
 Mesure du 2026-12-07, sur les journaux Cloud Logging du moteur C++ (424 parties, 18 700 coups depuis le
 01/12) : temps facturé par Lichess (écart de pendule entre deux coups + incrément) moins temps de recherche
 du moteur. **Médiane 40 ms, 99e centile 100 ms, 99,9e centile 270 ms**, quelques pics isolés de 1 à 2 s.
-La marge passe donc de 1 000 à 500 ms (image `v18`). Sur 461 parties depuis le 01/12, 2 défaites au temps
+La marge passe donc de 1 000 à 500 ms (image `v19`). Sur 461 parties depuis le 01/12, 2 défaites au temps
 (`BN5t1nAp` le 02/12, `G6FKfiB4` le 04/12), toutes deux avec l'ancienne gestion du temps (le bot jouait sur
 l'incrément avec 5 à 9 s à la pendule), pas à cause de la latence.
 
