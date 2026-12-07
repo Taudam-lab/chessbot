@@ -14,6 +14,9 @@ Options :
   `tools/build_book.py`, couleurs inversees entre les deux parties de la paire.
   Sans cela toutes les parties partent de la position initiale et se
   ressemblent beaucoup.
+- `--opening-prefix "e4 c5"` : avec `--openings`, ne garde que les lignes qui
+  commencent par ces coups (ici les Siciliennes), pour mesurer le bot sur une
+  famille d'ouvertures.
 - `--workers N` : parties en parallele, une par process (la recherche est
   CPU-bound, des fils seraient bloques par le GIL).
 - `--book-a FICHIER` / `--book-b FICHIER` : le bot joue d'abord dans un livre
@@ -221,15 +224,28 @@ def _play_game(
     return GameResult(winner, on_time=False, clocks=clock_pair())
 
 
-def _game_specs(games: int, openings: bool) -> list[_GameSpec]:
+def _opening_lines(prefix: str | None = None) -> list:
+    """Lignes de `OPENING_LINES` qui commencent par les coups `prefix` (SAN
+    separes par des espaces, ex. "e4 c5"), ou toutes sans prefixe."""
+    if not prefix:
+        return OPENING_LINES
+    wanted = prefix.split()
+    lines = [line for line in OPENING_LINES if line[1][: len(wanted)] == wanted]
+    if not lines:
+        raise SystemExit(f"Aucune ligne d'ouverture ne commence par {prefix!r}")
+    return lines
+
+
+def _game_specs(games: int, openings: bool, opening_prefix: str | None = None) -> list[_GameSpec]:
     """Parties appariees : A joue Blancs sur les parties paires, Noirs sur les
     impaires, et les deux parties d'une paire partent de la meme ouverture.
     Sans cela, l'avantage du trait et le choix d'ouverture fausseraient le
-    score."""
+    score. `opening_prefix` restreint les ouvertures a une famille."""
+    lines = _opening_lines(opening_prefix)
     specs = []
     for index in range(games):
         if openings:
-            name, moves, _weight = OPENING_LINES[(index // 2) % len(OPENING_LINES)]
+            name, moves, _weight = lines[(index // 2) % len(lines)]
             specs.append(_GameSpec(index, index % 2 == 0, name, tuple(moves)))
         else:
             specs.append(_GameSpec(index, index % 2 == 0, None, ()))
@@ -315,13 +331,14 @@ def run_match_with_bots(
     max_plies: int,
     time_control: TimeControl | None = None,
     openings: bool = False,
+    opening_prefix: str | None = None,
 ) -> _Score:
     """Comme `run_match`, mais avec des bots deja instancies, en sequence :
     permet de tester un bot hors registre (ex. `tools/arena_nnue.py`) sans
     passer par `get_bot`.
     """
     score = _Score()
-    for spec in _game_specs(games, openings):
+    for spec in _game_specs(games, openings, opening_prefix):
         result = _play_spec(bot_a, bot_b, spec, max_plies, time_control)
         _record_and_print(spec, result, games, score)
     return score
@@ -341,6 +358,7 @@ def run_match(
     book_b: str | None = None,
     book_select_a: str = "weighted",
     book_select_b: str = "weighted",
+    opening_prefix: str | None = None,
 ) -> _Score:
     bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
     bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
@@ -359,7 +377,7 @@ def run_match(
                 )
 
     if workers <= 1:
-        return run_match_with_bots(bot_a, bot_b, games, max_plies, time_control, openings)
+        return run_match_with_bots(bot_a, bot_b, games, max_plies, time_control, openings, opening_prefix)
 
     score = _Score()
     with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -368,7 +386,7 @@ def run_match(
                 _play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b, book_a, book_b,
                 book_select_a, book_select_b,
             )
-            for spec in _game_specs(games, openings)
+            for spec in _game_specs(games, openings, opening_prefix)
         ]
         for future in as_completed(futures):
             spec, result = future.result()
@@ -397,6 +415,11 @@ def main() -> None:
     parser.add_argument(
         "--openings", action="store_true", help="Faire partir chaque paire de parties d'une ligne de theorie"
     )
+    parser.add_argument(
+        "--opening-prefix",
+        default=None,
+        help='Avec --openings, ne garder que les lignes qui commencent par ces coups (ex. "e4 c5")',
+    )
     parser.add_argument("--workers", type=int, default=1, help="Parties jouees en parallele (defaut : %(default)s)")
     parser.add_argument("--eval-a", default=None, help="Evaluation reglee pour A (data/tuned_<mode>.json)")
     parser.add_argument("--eval-b", default=None, help="Evaluation reglee pour B")
@@ -411,6 +434,8 @@ def main() -> None:
             "(defaut : %(default)s)",
         )
     args = parser.parse_args()
+    if args.opening_prefix and not args.openings:
+        parser.error("--opening-prefix demande --openings")
 
     workers = args.workers
     if args.tc is not None:
@@ -427,11 +452,13 @@ def main() -> None:
     label_b = _label(args.bot_b, args.eval_b, args.book_b, args.book_select_b)
     print(
         f"{label_a} (A) contre {label_b} (B) : {args.games} parties, {cadence}, "
-        f"{'ouvertures du livre' if args.openings else 'position initiale'}, {workers} worker(s)"
+        f"{'ouvertures du livre' if args.openings else 'position initiale'}"
+        f"{f' commencant par {args.opening_prefix}' if args.opening_prefix else ''}, {workers} worker(s)"
     )
     score = run_match(
         args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
         args.eval_a, args.eval_b, args.book_a, args.book_b, args.book_select_a, args.book_select_b,
+        args.opening_prefix,
     )
 
     total = score.wins_a + score.wins_b + score.draws
