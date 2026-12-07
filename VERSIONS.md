@@ -17,6 +17,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v5-nnue` | 06/12/2026 (image `v11`, tag 12:02) | Évaluation par réseau NNUE (768 → 256×2 → 1) à la place de l'évaluation classique | – | – |
 | `v5-livre-best-move` | 06/12/2026 (image `v13`, tag 13:16 UTC) | Même moteur ; le livre joue toujours son coup de plus gros poids (`best_move`) au lieu d'un tirage pondéré | – | – |
 | `v6-elagage` | 07/12/2026 (image `v16`, tag 20:47) | Reverse futility, futility et null move adaptatif dans la recherche ; part de la pendule selon l'avancement de la partie. +191 Elo en arène contre la `v15` | – | – |
+| `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -47,6 +48,7 @@ ci-dessous a disparu le 23/11/2026.
 | 06/12 | `v14` (commit `28cde81`) | Même moteur et même livre ; parties classées uniquement (`challenge.modes: [rated]`, `matchmaking.challenge_mode: rated`) |
 | 06/12 | `v15` | Même moteur ; livre reconstruit avec `--min-games 10` au lieu de 50 |
 | 07/12 | `v16` (commit `3a48686`) | Version `v6-elagage` : élagages de la recherche et gestion du temps (voir plus bas) |
+| 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -344,6 +346,15 @@ peut rejouer la même partie contre lui. Le livre suivi toujours en tête mène 
 côtés), à l'Espagnole Berlin avec 4.d3, et contre 1.d4 2.c4 à …e6 (plus d'Est-Indienne, qui faisait
 0 V / 1 N / 6 D avec les Noirs sur les 400 parties précédentes) ; contre 1.Cf3 le bot retombe toutefois
 dans une Est-Indienne en fianchetto.
+
+**1...e5 plutôt que 1...c5 depuis le 2026-12-07 (image v17).** En `best_move`, le livre répondait
+toujours 1...c5 à 1.e4 (poids 64 396 contre 55 708 pour 1...e5). Arène en auto-jeu (NNUE contre NNUE,
+20+0.2, livre pondéré, départ depuis les lignes `e4 c5` ou `e4 e5` de `OPENING_LINES`, option
+`--opening-prefix`) : les Noirs font environ 47 % en Sicilienne contre 51 % en 1.e4 e5 sur environ 250
+parties chacune, écart non significatif (marge d'environ ±7 points sur la différence). Sur Lichess, la
+Sicilienne paraissait au contraire meilleure avec les Noirs (76 % sur 27 parties), mais ses adversaires
+sont nettement plus forts en moyenne. Choix de l'utilisateur. `tools/book_prefer.py --moves "e4" --play e5`
+est à relancer après chaque reconstruction du livre.
 
 **Seuil abaissé à 10 parties depuis le 2026-12-06 (image v15).** Même source, `--min-games 10` (nouvelle
 valeur par défaut de `tools/build_book.py`) : 56 303 coups sur 43 262 positions (880 Ko). Le seuil limitait
