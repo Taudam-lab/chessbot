@@ -73,6 +73,7 @@ public:
         return (pieces_[c][KNIGHT] | pieces_[c][BISHOP] | pieces_[c][ROOK] | pieces_[c][QUEEN]) != 0;
     }
     int halfmove_clock() const { return halfmove_clock_; }
+    int fullmove_number() const { return fullmove_number_; }
 
     // Vrai si le camp qui vient de jouer n'a pas laisse son roi en echec.
     bool was_legal() const { return !is_attacked(king_square(~side_), side_); }

@@ -35,10 +35,12 @@ struct SearchLimits {
     bool use_quiescence = true;
 };
 
-// Budget d'un coup, comme `MinimaxBot.search` en Python.
+// Budget d'un coup (meme principe que `MinimaxBot.search` en Python).
 // `time_budget_ms` : plafond du bot ; `ms_left` < 0 : pas de pendule ;
-// `movetime_ms` >= 0 : temps impose pour ce coup.
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms);
+// `movetime_ms` >= 0 : temps impose pour ce coup ; `fullmove` : numero du coup
+// dans la partie, qui regle la part de la pendule a depenser.
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms,
+                       int fullmove = 1);
 
 struct SearchInfo {
     int depth;
@@ -54,7 +56,7 @@ struct SearchResult {
     int depth = 0;  // derniere profondeur terminee
     std::uint64_t nodes = 0;
     double elapsed_ms = 0;
-    double extension = 1.0;  // facteur applique a la limite souple
+    double extension = 1.0;  // facteur applique a la limite souple (< 1 : coup stable)
 };
 
 class Searcher {

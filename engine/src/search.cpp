@@ -40,9 +40,15 @@ constexpr int DELTA_MARGIN = 200;
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
 
-// Gestion du temps (memes valeurs que minimax.py, sauf NEW_DEPTH_SHARE).
+// Gestion du temps.
 constexpr double INCREMENT_SHARE = 0.8;
-constexpr double CLOCK_FRACTION = 1.0 / 30;
+// Nombre de coups a venir entre lesquels partager la pendule : grand en debut
+// de partie, il decroit lineairement jusqu'au coup MOVES_TO_GO_LATE_MOVE. Un
+// diviseur fixe (30) faisait fondre la pendule entre les coups 10 et 30 : le
+// bot jouait ensuite la fin de partie sur l'increment.
+constexpr double MOVES_TO_GO_OPENING = 45;
+constexpr double MOVES_TO_GO_LATE = 25;
+constexpr int MOVES_TO_GO_LATE_MOVE = 40;
 constexpr double HARD_LIMIT_FACTOR = 4.0;
 constexpr double NEXT_DEPTH_COST = 3.0;
 // Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
@@ -52,17 +58,33 @@ constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
 constexpr double MAX_EXTENSION = 2.5;
+// Meilleur coup inchange depuis plusieurs profondeurs : le coup est sans doute
+// evident (reprise forcee...), on raccourcit la limite souple de
+// STABLE_STEP par profondeur stable au-dela de STABLE_FREE_DEPTHS, sans
+// descendre sous MIN_STABLE_FACTOR. Le temps gagne reste a la pendule et
+// profite aux coups difficiles.
+constexpr int STABLE_FREE_DEPTHS = 2;
+constexpr double STABLE_STEP = 0.1;
+constexpr double MIN_STABLE_FACTOR = 0.5;
 constexpr double MIN_MOVE_MS = 50;
 
 constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
 
-// Facteur applique a la limite souple quand la recherche est instable : le
-// meilleur coup change, ou le score chute.
-double extension_factor(double best_move_changes, int previous_score, int score) {
+// Facteur applique a la limite souple : au-dessus de 1 quand la recherche est
+// instable (le meilleur coup change, ou le score chute), en dessous quand le
+// meilleur coup n'a pas bouge depuis `stable_depths` profondeurs.
+double extension_factor(double best_move_changes, int stable_depths, int previous_score, int score) {
     double instability = 1 + BEST_MOVE_CHANGE_WEIGHT * best_move_changes;
     double drop = double(previous_score - score - SCORE_DROP_MARGIN);
     double falling = 1 + std::max(drop, 0.0) / SCORE_DROP_SCALE;
-    return std::min(instability * falling, MAX_EXTENSION);
+    double stability = std::max(1 - STABLE_STEP * std::max(stable_depths - STABLE_FREE_DEPTHS, 0), MIN_STABLE_FACTOR);
+    return std::min(instability * falling, MAX_EXTENSION) * stability;
+}
+
+// Coups restants estimes au coup `fullmove` de la partie.
+double moves_to_go(int fullmove) {
+    double progress = std::min(std::max(fullmove - 1, 0), MOVES_TO_GO_LATE_MOVE - 1) / double(MOVES_TO_GO_LATE_MOVE - 1);
+    return MOVES_TO_GO_OPENING + (MOVES_TO_GO_LATE - MOVES_TO_GO_OPENING) * progress;
 }
 
 // Un score de mat est stocke relativement au noeud ou il a ete trouve, pour
@@ -112,14 +134,14 @@ void sort_moves(MoveList& list, const int* scores) {
 
 }  // namespace
 
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms) {
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove) {
     double soft = time_budget_ms, hard = time_budget_ms;
     if (movetime_ms >= 0) {
         soft = hard = std::min(time_budget_ms, movetime_ms);
     } else if (ms_left >= 0) {
-        // Une fraction du temps restant, plus l'essentiel de l'increment ;
-        // jamais plus de la moitie du temps restant.
-        double spend = ms_left * CLOCK_FRACTION + INCREMENT_SHARE * increment_ms;
+        // Une part du temps restant (selon l'avancement de la partie), plus
+        // l'essentiel de l'increment ; jamais plus de la moitie du temps restant.
+        double spend = ms_left / moves_to_go(fullmove) + INCREMENT_SHARE * increment_ms;
         hard = std::min(hard, std::max(std::min(spend * HARD_LIMIT_FACTOR, ms_left / 2), MIN_MOVE_MS));
         soft = std::min(std::max(spend, MIN_MOVE_MS), hard);
     }
@@ -216,6 +238,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
 
     Move best_move = NO_MOVE;
     double best_move_changes = 0;
+    int stable_depths = 0;  // profondeurs consecutives sans changement du meilleur coup
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
         double iteration_started = elapsed_ms();
         partial_best_ = NO_MOVE;
@@ -245,7 +268,8 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
 
         if (depth > 1) {
             best_move_changes = best_move_changes / 2 + (move != previous_move ? 1 : 0);
-            result.extension = extension_factor(best_move_changes, previous_score, score);
+            stable_depths = move == previous_move ? stable_depths + 1 : 0;
+            result.extension = extension_factor(best_move_changes, stable_depths, previous_score, score);
         }
         if (limits.soft_nodes && nodes_ >= limits.soft_nodes) break;
         double now = elapsed_ms();

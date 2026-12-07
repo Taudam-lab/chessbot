@@ -9,9 +9,9 @@
 // profondeur terminee, et une ligne de journal par coup sur stderr (pendule,
 // budget, temps passe, profondeur, noeuds/s, score), comme app/uci.py.
 //
-// La gestion du temps est celle de la version Python : sans pendule, plafond
-// de 120 s par coup (bot « lichess » du registre) ; avec pendule, une fraction
-// du temps restant plus l'essentiel de l'increment.
+// Gestion du temps : sans pendule, plafond de 120 s par coup (bot « lichess »
+// du registre) ; avec pendule, une part du temps restant qui grandit au fil de
+// la partie, plus l'essentiel de l'increment (voir plan_time dans search.cpp).
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -287,7 +287,7 @@ private:
             limits = plan_time(TIME_BUDGET_MS, -1, 0, movetime);
             clock = "movetime " + fixed(movetime / 1000, 2) + "s";
         } else if (ms_left >= 0) {
-            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1);
+            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1, position_.fullmove_number());
             clock = "pendule " + fixed(ms_left / 1000, 1) + "s +" + fixed(increment / 1000, 1) + "s";
         } else if (depth < MAX_PLY) {
             clock = "profondeur " + std::to_string(depth);
@@ -335,6 +335,7 @@ private:
             out << " | budget " << fixed(limits.soft_ms / 1000, 2) << "s (max " << fixed(limits.hard_ms / 1000, 2)
                 << "s)";
             if (r.extension > 1) out << ", prolonge x" << fixed(r.extension, 2);
+            else if (r.extension < 1) out << ", raccourci x" << fixed(r.extension, 2);
             out << " | recherche " << fixed(seconds, 2) << "s | profondeur " << r.depth << " | " << r.nodes
                 << " noeuds";
             if (seconds > 0) out << ", " << std::uint64_t(r.nodes / seconds) << " n/s";
