@@ -28,6 +28,14 @@
 #   --chunk-minutes M     duree d'une tranche (defaut : 30)
 #   --seed-base N         graine de depart (defaut : tiree de la date, pour ne
 #                         jamais regenerer les memes parties d'un lancement a l'autre)
+#   --with FICHIER        fichier du depot a envoyer en plus de engine/ (repetable), au
+#                         meme chemin relatif : ex. --with data/nnue/net1.bin puis
+#                         -- --net data/nnue/net1.bin
+#   --bucket gs://B/P     depose aussi chaque tranche finie dans ce bucket GCS, depuis
+#                         la VM : les donnees ne dependent plus du portable (veille).
+#                         Demande --service-account, avec le droit d'ecrire dans B.
+#   --service-account SA  compte de service de la VM (sinon : aucun)
+#   --no-fetch            ne pas rapatrier les tranches sur le portable (avec --bucket)
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
 #   --dry-run             preparer le paquet et afficher le script distant, sans creer de VM
 #   -y, --yes             ne pas demander de confirmation
@@ -43,6 +51,10 @@ KEEP=0
 YES=0
 DRY_RUN=0
 POLL_SECONDS=300
+WITH=()
+BUCKET=
+SERVICE_ACCOUNT=
+FETCH=1
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
@@ -53,6 +65,10 @@ while [[ $# -gt 0 ]]; do
     --hours) HOURS=$2; shift 2 ;;
     --chunk-minutes) CHUNK_MINUTES=$2; shift 2 ;;
     --seed-base) SEED_BASE=$2; shift 2 ;;
+    --with) WITH+=("$2"); shift 2 ;;
+    --bucket) BUCKET=${2%/}; shift 2 ;;
+    --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
+    --no-fetch) FETCH=0; shift ;;
     --keep) KEEP=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -y|--yes) YES=1; shift ;;
@@ -63,6 +79,9 @@ while [[ $# -gt 0 ]]; do
 done
 DATAGEN_ARGS=("$@")
 [[ $HOURS =~ ^[0-9]+$ && $HOURS -ge 1 ]] || { echo "--hours : nombre entier d'heures attendu" >&2; exit 2; }
+[[ -z $BUCKET || ( $BUCKET == gs://* && -n $SERVICE_ACCOUNT ) ]] \
+  || { echo "--bucket : gs://BUCKET[/PREFIXE] attendu, avec --service-account" >&2; exit 2; }
+[[ $FETCH -eq 1 || -n $BUCKET ]] || { echo "--no-fetch sans --bucket : les donnees seraient perdues" >&2; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
@@ -81,6 +100,7 @@ vm_ssh() { gc compute ssh "$NAME" --zone "$ZONE" --strict-host-key-checking=no -
 # sources distantes echoue sans rien copier. Copie dans un .part puis
 # renommage, pour qu'une copie interrompue ne passe pas pour une tranche complete.
 fetch_chunks() {
+  [[ $FETCH -eq 1 ]] || return 0
   local remote failed=0
   remote=$(vm_ssh 'ls chunks 2>/dev/null | grep "\.zst$" | tr "\n" " "' 2>/dev/null | tr -d '\r') || return 0
   for f in $remote; do
@@ -96,8 +116,12 @@ fetch_chunks() {
   [[ $failed -eq 0 ]] || echo "  ($failed tranches non rapatriees, nouvel essai au prochain point)" >&2
 }
 
-# --- 1. Paquet : engine/ de l'arbre de travail.
+# --- 1. Paquet : engine/ de l'arbre de travail, plus les fichiers --with.
 git ls-files -z --cached --others --exclude-standard -- engine/ > "$WORK/files"
+for f in ${WITH[@]+"${WITH[@]}"}; do
+  [[ -f $f ]] || { echo "--with : $f introuvable (chemin relatif a la racine du depot)" >&2; exit 2; }
+  printf '%s\0' "$f" >> "$WORK/files"
+done
 tar -czf "$WORK/engine.tgz" --null -T "$WORK/files"
 
 QUOTED_ARGS=
@@ -118,6 +142,19 @@ mkdir -p chunks
 WORKERS=\$(nproc)
 END=\$(( \$(date +%s) + $HOURS * 3600 ))
 echo "datagen compile, \$WORKERS processus jusqu'a \$(TZ=Europe/Paris date -d @\$END +%H:%M) (heure de Paris)"
+# Depot dans GCS par l'API JSON, avec le jeton du compte de service de la VM :
+# rien a installer. Le nom de la VM prefixe les tranches (plusieurs VM en parallele).
+upload() {
+  local token bucket=\${BUCKET_PATH%%/*} prefix=\${BUCKET_PATH#*/}
+  [[ \$prefix == "\$BUCKET_PATH" ]] && prefix=
+  token=\$(curl -sf -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token \
+    | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
+  curl -sf --retry 5 -X POST --data-binary @"\$1" -H "Authorization: Bearer \$token" \
+    -H 'Content-Type: application/zstd' \
+    "https://storage.googleapis.com/upload/storage/v1/b/\$bucket/o?uploadType=media&name=\${prefix:+\$prefix/}$NAME/\$(basename "\$1")" > /dev/null
+}
+BUCKET_PATH=${BUCKET#gs://}
 worker() {
   local i=\$1 k=0 left minutes file
   while true; do
@@ -128,6 +165,7 @@ worker() {
     engine/build/datagen --out "\$file" --minutes "\$minutes" --seed \$(( $SEED_BASE + i * 1000 + k ))$QUOTED_ARGS 2>> chunks/w\$i.log
     wc -l < "\$file" >> chunks/counts
     zstd -q --rm "\$file"
+    [[ -z "$BUCKET" ]] || upload "\$file.zst" || echo "envoi de \$file.zst vers $BUCKET echoue" >> chunks/upload.log
     k=\$((k + 1))
   done
 }
@@ -142,7 +180,8 @@ EOF
 echo "VM Spot $NAME : $MACHINE, zone $ZONE, projet $PROJECT, $HOURS h de generation (supprimee au plus tard apres $MAX_RUN)"
 echo "Paquet : $(tr -cd '\0' < "$WORK/files" | wc -c) fichiers de engine/, graines a partir de $SEED_BASE"
 echo "datagen :${QUOTED_ARGS:- (options par defaut)}"
-echo "Donnees : $OUT_LOCAL/"
+[[ ${#WITH[@]} -eq 0 ]] || echo "Fichiers en plus : ${WITH[*]}"
+echo "Donnees :$([[ $FETCH -eq 1 ]] && echo " $OUT_LOCAL/")${BUCKET:+ $BUCKET/$NAME/}"
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "--- script distant (run.sh) ---"
   cat "$WORK/run.sh"
@@ -174,10 +213,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+if [[ -n $SERVICE_ACCOUNT ]]; then
+  ACCOUNT_FLAGS="--service-account=$SERVICE_ACCOUNT --scopes=storage-rw"
+else
+  ACCOUNT_FLAGS="--no-service-account --no-scopes"
+fi
 gc compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" \
   --provisioning-model=SPOT --instance-termination-action=DELETE --max-run-duration="$MAX_RUN" \
   --image-family=debian-12 --image-project=debian-cloud --boot-disk-size=20GB \
-  --no-service-account --no-scopes --labels=purpose=datagen >/dev/null
+  $ACCOUNT_FLAGS --labels=purpose=datagen >/dev/null
 CREATED=1
 echo "VM creee, attente de SSH..."
 for attempt in $(seq 1 20); do
