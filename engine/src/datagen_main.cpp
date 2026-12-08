@@ -4,10 +4,16 @@
 //
 // Usage :
 //   datagen --out FICHIER [--games N] [--minutes M] [--seed S] [--nodes 5000]
-//           [--random-plies 8] [--net RESEAU]
+//           [--random-plies 8] [--net RESEAU] [--openings FICHIER]
 //
 // --net : evaluation par ce reseau NNUE au lieu de l'evaluation classique
 // (generations suivantes, une fois un premier reseau entraine).
+//
+// --openings : fichier de FEN (une par ligne, tools/datagen_openings.py) ;
+// chaque partie part d'une de ces positions tiree au hasard, puis joue les
+// demi-coups au hasard. Des positions de vraies parties suivies de quelques
+// coups au hasard (--random-plies 4) varient autant les parties que 8 coups au
+// hasard depuis la position initiale, avec moins de positions absurdes.
 //
 // Une ligne par position, au format texte de « bullet » (entraineur NNUE) :
 //   <FEN> | <score> | <resultat>
@@ -20,8 +26,9 @@
 // graine et les memes options, la sortie est identique.
 //
 // Deroulement d'une partie :
-//   1. 8 ou 9 demi-coups tires au hasard depuis la position initiale (la
-//      parite change le camp au trait de la premiere position enregistree) ;
+//   1. 8 ou 9 demi-coups tires au hasard depuis la position initiale, ou
+//      depuis une position de --openings (la parite change le camp au trait
+//      de la premiere position enregistree) ;
 //   2. partie a nombre de noeuds fixe ; elle est jetee si la premiere
 //      recherche donne plus de --max-opening-score (ouverture deja perdue) ;
 //   3. fin par mat, pat, repetition, 50 coups, materiel insuffisant, ou
@@ -38,6 +45,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -56,6 +64,7 @@ namespace {
 struct Options {
     std::string out;
     std::string net;
+    std::string openings;
     std::uint64_t games = 0;  // 0 : pas de limite
     double minutes = 0;       // 0 : pas de limite
     std::uint64_t seed = 1;
@@ -96,9 +105,11 @@ bool is_draw_by_rule(const Position& pos) {
     return pos.halfmove_clock() >= 100 || pos.is_insufficient_material() || pos.is_repetition();
 }
 
-Outcome play_game(Searcher& searcher, Rng& rng, const Options& opt, std::vector<Record>& records) {
+Outcome play_game(Searcher& searcher, Rng& rng, const Options& opt, const std::vector<std::string>& openings,
+                  std::vector<Record>& records) {
     records.clear();
     Position pos;
+    if (!openings.empty()) pos.set_fen(openings[rng.next() % openings.size()]);
 
     const int opening_plies = opt.random_plies + int(rng.next() & 1);
     for (int i = 0; i < opening_plies; ++i) {
@@ -157,7 +168,7 @@ int usage() {
                  "usage : datagen --out FICHIER [--games N] [--minutes M] [--seed S] [--nodes N]\n"
                  "                [--random-plies N] [--max-opening-score CP] [--win-score CP]\n"
                  "                [--win-plies N] [--draw-score CP] [--draw-plies N] [--draw-after N]\n"
-                 "                [--max-plies N] [--net RESEAU]\n");
+                 "                [--max-plies N] [--net RESEAU] [--openings FICHIER]\n");
     return 2;
 }
 
@@ -168,6 +179,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
         const char* value = argv[++i];
         if (key == "--out") opt.out = value;
         else if (key == "--net") opt.net = value;
+        else if (key == "--openings") opt.openings = value;
         else if (key == "--games") opt.games = std::strtoull(value, nullptr, 10);
         else if (key == "--minutes") opt.minutes = std::atof(value);
         else if (key == "--seed") opt.seed = std::strtoull(value, nullptr, 10);
@@ -200,6 +212,23 @@ int main(int argc, char** argv) {
         }
     }
 
+    std::vector<std::string> openings;
+    if (!opt.openings.empty()) {
+        std::ifstream in(opt.openings);
+        if (!in) {
+            std::fprintf(stderr, "impossible d'ouvrir %s\n", opt.openings.c_str());
+            return 1;
+        }
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (!line.empty()) openings.push_back(line);
+        }
+        if (openings.empty()) {
+            std::fprintf(stderr, "aucune position dans %s\n", opt.openings.c_str());
+            return 1;
+        }
+    }
+
     std::FILE* out = std::fopen(opt.out.c_str(), "a");
     if (!out) {
         std::fprintf(stderr, "impossible d'ouvrir %s\n", opt.out.c_str());
@@ -217,7 +246,7 @@ int main(int argc, char** argv) {
     double last_report = 0;
 
     while ((opt.games == 0 || games < opt.games) && (opt.minutes <= 0 || seconds_since(start) < opt.minutes * 60)) {
-        Outcome outcome = play_game(searcher, rng, opt, records);
+        Outcome outcome = play_game(searcher, rng, opt, openings, records);
         if (outcome == DISCARDED) {
             ++discarded;
             continue;
