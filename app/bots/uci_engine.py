@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,7 +39,16 @@ class UciEngineBot:
     path: str = DEFAULT_ENGINE_PATH
     #: Temps par coup sans pendule, en secondes (comme MinimaxBot).
     time_budget: float = 0.6
+    #: Options UCI envoyees au demarrage (ex. {"EvalFile": "data/nnue/net.bin"}).
+    options: dict[str, str] = field(default_factory=dict)
+    #: Reflechir sur le temps adverse (avec une pendule seulement), comme
+    #: lichess-bot avec `ponder: true` : apres son coup, le moteur cherche
+    #: deja dans la position ou l'adversaire a joue la reponse attendue. Il
+    #: lui faut un coeur libre pendant que l'adversaire reflechit.
+    ponder: bool = False
     _process: subprocess.Popen | None = field(default=None, init=False, repr=False, compare=False)
+    #: Position en cours de reflexion (FEN de depart, coups), ou None.
+    _pondering: tuple[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
 
     def _send(self, command: str) -> None:
         assert self._process is not None and self._process.stdin is not None
@@ -67,8 +77,11 @@ class UciEngineBot:
             text=True,
             bufsize=1,
         )
+        self._pondering = None
         self._send("uci")
         self._read_until("uciok")
+        for name, value in self.options.items():
+            self._send(f"setoption name {name} value {value}")
         self._send("isready")
         self._read_until("readyok")
 
@@ -89,19 +102,48 @@ class UciEngineBot:
     ) -> chess.Move | None:
         if board.is_game_over():
             return None
+        started = time.monotonic()
         self._engine()
-        # La position de depart et les coups joues : le moteur voit l'historique,
-        # donc les repetitions.
-        moves = " ".join(move.uci() for move in board.move_stack)
-        position = f"position fen {board.root().fen()}" + (f" moves {moves}" if moves else "")
-        self._send(position)
-        if ms_left is not None:
-            # Seule notre pendule compte pour le moteur ; on ne connait pas celle
-            # de l'adversaire, on donne la meme.
-            self._send(f"go wtime {ms_left} btime {ms_left} winc {increment_ms} binc {increment_ms}")
-        else:
-            self._send(f"go movetime {int(self.time_budget * 1000)}")
-        reply = self._read_until("bestmove").split()
+        root = board.root().fen()
+        played = [move.uci() for move in board.move_stack]
+        reply = None
+        if self._pondering is not None:
+            if self._pondering == (root, played):
+                # L'adversaire a joue le coup attendu : la recherche continue.
+                self._send("ponderhit")
+                reply = self._read_until("bestmove").split()
+            else:
+                self._send("stop")
+                self._read_until("bestmove")
+            self._pondering = None
+        if reply is None:
+            # La position de depart et les coups joues : le moteur voit
+            # l'historique, donc les repetitions.
+            self._send(self._position(root, played))
+            if ms_left is not None:
+                self._send(self._go(ms_left, increment_ms))
+            else:
+                self._send(f"go movetime {int(self.time_budget * 1000)}")
+            reply = self._read_until("bestmove").split()
         if len(reply) < 2 or reply[1] == "0000":
             return None
-        return chess.Move.from_uci(reply[1])
+        move = chess.Move.from_uci(reply[1])
+        if self.ponder and ms_left is not None and len(reply) >= 4 and reply[2] == "ponder":
+            # Comme python-chess : notre pendule moins le temps pris, plus
+            # l'increment rendu apres le coup.
+            used_ms = round((time.monotonic() - started) * 1000)
+            line = played + [move.uci(), reply[3]]
+            self._send(self._position(root, line))
+            self._send("go ponder " + self._go(max(ms_left - used_ms + increment_ms, 1), increment_ms)[3:])
+            self._pondering = (root, line)
+        return move
+
+    @staticmethod
+    def _position(root: str, moves: list[str]) -> str:
+        return f"position fen {root}" + (f" moves {' '.join(moves)}" if moves else "")
+
+    @staticmethod
+    def _go(ms_left: int, increment_ms: int) -> str:
+        # Seule notre pendule compte pour le moteur ; on ne connait pas celle
+        # de l'adversaire, on donne la meme.
+        return f"go wtime {ms_left} btime {ms_left} winc {increment_ms} binc {increment_ms}"

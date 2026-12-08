@@ -23,10 +23,19 @@ namespace {
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 
-constexpr int NULL_MOVE_REDUCTION = 2;
-// La recherche reduite doit garder au moins un demi-coup reel, sinon un
-// sacrifice gagnant passerait pour une catastrophe.
-constexpr int NULL_MOVE_MIN_DEPTH = NULL_MOVE_REDUCTION + 2;
+// Null move : reduction 3 + profondeur / 4 (mesure en arene : +52 Elo contre
+// une reduction fixe de 2 a partir de la profondeur 4).
+constexpr int NULL_MOVE_MIN_DEPTH = 3;
+constexpr int NULL_MOVE_BASE_REDUCTION = 3;
+constexpr int NULL_MOVE_DEPTH_DIVISOR = 4;
+// Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
+constexpr int RFP_MAX_DEPTH = 6;
+constexpr int RFP_MARGIN = 80;
+// Futility des coups calmes jusqu'a la profondeur 3, marge 80 + 100 par
+// demi-coup (+63 Elo). Ensemble, les trois : +199 Elo (VERSIONS.md).
+constexpr int FUTILITY_MAX_DEPTH = 3;
+constexpr int FUTILITY_BASE = 80;
+constexpr int FUTILITY_MARGIN = 100;
 constexpr int LMR_MIN_MOVE = 3;
 constexpr int LMR_DEEP_MOVE = 6;
 
@@ -40,9 +49,15 @@ constexpr int DELTA_MARGIN = 200;
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
 
-// Gestion du temps (memes valeurs que minimax.py, sauf NEW_DEPTH_SHARE).
+// Gestion du temps.
 constexpr double INCREMENT_SHARE = 0.8;
-constexpr double CLOCK_FRACTION = 1.0 / 30;
+// Nombre de coups a venir entre lesquels partager la pendule : grand en debut
+// de partie, il decroit lineairement jusqu'au coup MOVES_TO_GO_LATE_MOVE. Un
+// diviseur fixe (30) faisait fondre la pendule entre les coups 10 et 30 : le
+// bot jouait ensuite la fin de partie sur l'increment.
+constexpr double MOVES_TO_GO_OPENING = 45;
+constexpr double MOVES_TO_GO_LATE = 25;
+constexpr int MOVES_TO_GO_LATE_MOVE = 40;
 constexpr double HARD_LIMIT_FACTOR = 4.0;
 constexpr double NEXT_DEPTH_COST = 3.0;
 // Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
@@ -52,17 +67,33 @@ constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
 constexpr double MAX_EXTENSION = 2.5;
+// Meilleur coup inchange depuis plusieurs profondeurs : le coup est sans doute
+// evident (reprise forcee...), on raccourcit la limite souple de
+// STABLE_STEP par profondeur stable au-dela de STABLE_FREE_DEPTHS, sans
+// descendre sous MIN_STABLE_FACTOR. Le temps gagne reste a la pendule et
+// profite aux coups difficiles.
+constexpr int STABLE_FREE_DEPTHS = 2;
+constexpr double STABLE_STEP = 0.1;
+constexpr double MIN_STABLE_FACTOR = 0.5;
 constexpr double MIN_MOVE_MS = 50;
 
 constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
 
-// Facteur applique a la limite souple quand la recherche est instable : le
-// meilleur coup change, ou le score chute.
-double extension_factor(double best_move_changes, int previous_score, int score) {
+// Facteur applique a la limite souple : au-dessus de 1 quand la recherche est
+// instable (le meilleur coup change, ou le score chute), en dessous quand le
+// meilleur coup n'a pas bouge depuis `stable_depths` profondeurs.
+double extension_factor(double best_move_changes, int stable_depths, int previous_score, int score) {
     double instability = 1 + BEST_MOVE_CHANGE_WEIGHT * best_move_changes;
     double drop = double(previous_score - score - SCORE_DROP_MARGIN);
     double falling = 1 + std::max(drop, 0.0) / SCORE_DROP_SCALE;
-    return std::min(instability * falling, MAX_EXTENSION);
+    double stability = std::max(1 - STABLE_STEP * std::max(stable_depths - STABLE_FREE_DEPTHS, 0), MIN_STABLE_FACTOR);
+    return std::min(instability * falling, MAX_EXTENSION) * stability;
+}
+
+// Coups restants estimes au coup `fullmove` de la partie.
+double moves_to_go(int fullmove) {
+    double progress = std::min(std::max(fullmove - 1, 0), MOVES_TO_GO_LATE_MOVE - 1) / double(MOVES_TO_GO_LATE_MOVE - 1);
+    return MOVES_TO_GO_OPENING + (MOVES_TO_GO_LATE - MOVES_TO_GO_OPENING) * progress;
 }
 
 // Un score de mat est stocke relativement au noeud ou il a ete trouve, pour
@@ -112,14 +143,14 @@ void sort_moves(MoveList& list, const int* scores) {
 
 }  // namespace
 
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms) {
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove) {
     double soft = time_budget_ms, hard = time_budget_ms;
     if (movetime_ms >= 0) {
         soft = hard = std::min(time_budget_ms, movetime_ms);
     } else if (ms_left >= 0) {
-        // Une fraction du temps restant, plus l'essentiel de l'increment ;
-        // jamais plus de la moitie du temps restant.
-        double spend = ms_left * CLOCK_FRACTION + INCREMENT_SHARE * increment_ms;
+        // Une part du temps restant (selon l'avancement de la partie), plus
+        // l'essentiel de l'increment ; jamais plus de la moitie du temps restant.
+        double spend = ms_left / moves_to_go(fullmove) + INCREMENT_SHARE * increment_ms;
         hard = std::min(hard, std::max(std::min(spend * HARD_LIMIT_FACTOR, ms_left / 2), MIN_MOVE_MS));
         soft = std::min(std::max(spend, MIN_MOVE_MS), hard);
     }
@@ -147,9 +178,29 @@ std::uint64_t Searcher::next_random() {
 
 double Searcher::elapsed_ms() const { return (now_ticks() - start_ticks_) / 1000.0; }
 
+// Limite dure : depuis le debut de la recherche, ou depuis le ponderhit pour
+// une recherche lancee en reflexion (le temps d'avant ne coutait rien).
+double Searcher::hard_deadline() const {
+    return ponder_search_ ? ponderhit_ms_ + hard_deadline_ms_ : hard_deadline_ms_;
+}
+
+// Prend acte d'un ponderhit. Si l'on a deja reflechi plus longtemps que la
+// limite souple, le coup est pret : on arrete tout de suite.
+void Searcher::poll_ponderhit() {
+    if (!ponder_search_ || ponderhit_ms_ >= 0 || pondering_) return;
+    ponderhit_ms_ = elapsed_ms();
+    if (ponderhit_ms_ >= soft_deadline_ms_) ponder_stop_ = true;
+}
+
 void Searcher::check_time() {
+    if (limits_.hard_nodes && nodes_ >= limits_.hard_nodes) throw TimeUp();
     // Lire l'horloge a chaque noeud couterait cher : on echantillonne.
-    if (!(nodes_ & 1023) && (stop_requested_ || elapsed_ms() >= hard_deadline_ms_)) throw TimeUp();
+    if (nodes_ & 1023) return;
+    if (stop_requested_) throw TimeUp();
+    poll_ponderhit();
+    if (ponder_stop_) throw TimeUp();
+    if (ponder_search_ && ponderhit_ms_ < 0) return;  // encore en reflexion : pas de pendule
+    if (elapsed_ms() >= hard_deadline()) throw TimeUp();
 }
 
 Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
@@ -191,7 +242,12 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     start_ticks_ = now_ticks();
     limits_ = limits;
     pos_ = root;
+    // Au cas ou le reseau aurait change depuis la construction de `root`.
+    pos_.refresh_accumulator();
     nodes_ = 0;
+    ponder_search_ = pondering_;
+    ponderhit_ms_ = -1;
+    ponder_stop_ = false;
     std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
@@ -210,9 +266,13 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     const double infinite = std::numeric_limits<double>::infinity();
     hard_deadline_ms_ = limits.hard_ms > 0 ? limits.hard_ms : infinite;
     double soft_deadline = limits.soft_ms > 0 ? std::min(limits.soft_ms, hard_deadline_ms_) : hard_deadline_ms_;
+    soft_deadline_ms_ = soft_deadline;
 
     Move best_move = NO_MOVE;
+    // Variante de la derniere profondeur terminee : son coup et le suivant.
+    Move pv_move = NO_MOVE, ponder_move = NO_MOVE;
     double best_move_changes = 0;
+    int stable_depths = 0;  // profondeurs consecutives sans changement du meilleur coup
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
         double iteration_started = elapsed_ms();
         partial_best_ = NO_MOVE;
@@ -232,8 +292,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         best_move = move;
         result.score = score;
         result.depth = depth;
+        std::vector<Move> pv = principal_variation(move, depth);
+        pv_move = move;
+        ponder_move = pv.size() >= 2 ? pv[1] : NO_MOVE;
         if (on_iteration) {
-            SearchInfo info{depth, score, nodes_, elapsed_ms(), principal_variation(move, depth)};
+            SearchInfo info{depth, score, nodes_, elapsed_ms(), pv};
             on_iteration(info);
         }
 
@@ -242,23 +305,34 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
 
         if (depth > 1) {
             best_move_changes = best_move_changes / 2 + (move != previous_move ? 1 : 0);
-            result.extension = extension_factor(best_move_changes, previous_score, score);
+            stable_depths = move == previous_move ? stable_depths + 1 : 0;
+            result.extension = extension_factor(best_move_changes, stable_depths, previous_score, score);
         }
+        if (limits.soft_nodes && nodes_ >= limits.soft_nodes) break;
+        poll_ponderhit();
+        if (ponder_stop_) break;
+        // En reflexion, la pendule ne court pas : on approfondit.
+        if (ponder_search_ && ponderhit_ms_ < 0) continue;
         double now = elapsed_ms();
-        double target = std::min(soft_deadline * result.extension, hard_deadline_ms_);
+        double target = std::min(soft_deadline * result.extension, hard_deadline());
         if (now >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
         if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
-        if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline_ms_)
+        if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
             break;
     }
 
     result.best = best_move != NO_MOVE ? best_move : legal.moves[0];
+    // Le coup de reflexion n'a de sens que dans la variante du coup joue : un
+    // meilleur coup trouve en cours de profondeur interrompue n'en a pas de
+    // sure (et apres l'interruption, pos_ n'est plus la racine).
+    result.ponder = result.best == pv_move ? ponder_move : NO_MOVE;
     result.nodes = nodes_;
     result.elapsed_ms = elapsed_ms();
+    if (ponder_search_) result.pondered_ms = ponderhit_ms_ >= 0 ? ponderhit_ms_ : result.elapsed_ms;
     return result;
 }
 
@@ -306,6 +380,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     if (is_draw()) return 0;
     if (ply >= KILLER_SLOTS - 1) return evaluate(pos_);
 
+    // Noeud PV : fenetre ouverte, son score exact compte. Les elagages
+    // risques sont reserves aux autres noeuds (fenetre nulle).
+    const bool pv = beta - alpha > 1;
     const std::uint64_t key = pos_.key();
     Move tt_move = NO_MOVE;
     if (const TTEntry* entry = probe(key)) {
@@ -325,13 +402,22 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
 
     const bool in_check = pos_.in_check();
+    const int static_eval = in_check ? -INFINITE_SCORE : evaluate(pos_);
 
-    // Null move : on cede le trait. Interdit en echec, et desactive quand le
-    // camp au trait n'a que des pions (zugzwang).
-    if (depth >= NULL_MOVE_MIN_DEPTH && !in_check && ply > 0 && beta < MATE_THRESHOLD &&
+    // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
+    // camp au trait resterait au-dessus de beta.
+    if (!pv && !in_check && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
+        static_eval - RFP_MARGIN * depth >= beta)
+        return static_eval;
+
+    // Null move : on cede le trait. Hors PV, interdit en echec, inutile si
+    // l'eval statique est deja sous beta, et desactive quand le camp au trait
+    // n'a que des pions (zugzwang).
+    if (!pv && depth >= NULL_MOVE_MIN_DEPTH && !in_check && beta < MATE_THRESHOLD && static_eval >= beta &&
         pos_.has_non_pawn_material()) {
+        const int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
         pos_.make_null_move();
-        int score = -negamax(depth - 1 - NULL_MOVE_REDUCTION, -beta, -beta + 1, ply + 1);
+        int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
     }
@@ -354,9 +440,20 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
             continue;
         }
         const int index = legal_count++;
+        const bool gives_check = pos_.in_check();
+        const bool quiet = !capture && !is_promotion(m);
+
+        // Futility : pres des feuilles, hors PV, un coup calme sans echec ne
+        // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
+        // Seulement apres un premier coup cherche, et si on n'est pas mate.
+        if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
+            depth <= FUTILITY_MAX_DEPTH && static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) {
+            pos_.unmake_move(m);
+            continue;
+        }
 
         // Extension d'echec : une sequence forcee ne doit pas etre tronquee.
-        const int extension = (pos_.in_check() && ply < MAX_PLY - 8) ? 1 : 0;
+        const int extension = (gives_check && ply < MAX_PLY - 8) ? 1 : 0;
         const int new_depth = depth - 1 + extension;
         int score;
         if (index == 0) {
@@ -364,8 +461,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
-            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && !capture &&
-                !is_promotion(m))
+            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet)
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
             score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1);
             if (reduction && score > alpha) score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1);

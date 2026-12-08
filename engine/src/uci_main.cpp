@@ -1,17 +1,17 @@
 // Moteur UCI : l'executable que lance lichess-bot (ou toute interface UCI).
 //
-// Commandes gerees : uci, isready, ucinewgame, setoption (Hash), position
+// Commandes gerees : uci, isready, ucinewgame, setoption (Hash, EvalFile), position
 // (startpos / fen, suivi de moves), go (wtime btime winc binc movestogo
-// movetime depth infinite), stop, quit.
+// movetime depth infinite ponder), ponderhit, stop, quit.
 //
 // La recherche tourne dans un thread a part : le moteur repond a isready et
 // obeit a stop / quit pendant qu'il reflechit. Une ligne `info` part a chaque
 // profondeur terminee, et une ligne de journal par coup sur stderr (pendule,
 // budget, temps passe, profondeur, noeuds/s, score), comme app/uci.py.
 //
-// La gestion du temps est celle de la version Python : sans pendule, plafond
-// de 120 s par coup (bot « lichess » du registre) ; avec pendule, une fraction
-// du temps restant plus l'essentiel de l'increment.
+// Gestion du temps : sans pendule, plafond de 120 s par coup (bot « lichess »
+// du registre) ; avec pendule, une part du temps restant qui grandit au fil de
+// la partie, plus l'essentiel de l'increment (voir plan_time dans search.cpp).
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +25,7 @@
 #include "bitboard.h"
 #include "eval.h"
 #include "movegen.h"
+#include "nnue.h"
 #include "position.h"
 #include "search.h"
 
@@ -146,6 +147,10 @@ public:
                 send(std::string("id name ") + ENGINE_NAME);
                 send(std::string("id author ") + ENGINE_AUTHOR);
                 send("option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024");
+                send("option name EvalFile type string default <empty>");
+                // Annonce pour les interfaces : la reflexion sur le temps
+                // adverse se decide par `go ponder`, l'option ne change rien.
+                send("option name Ponder type check default false");
                 send("uciok");
             } else if (cmd == "isready") {
                 send("readyok");
@@ -163,11 +168,14 @@ public:
                 handle_go(in);
             } else if (cmd == "stop") {
                 stop_search();
+            } else if (cmd == "ponderhit") {
+                // L'adversaire a joue le coup attendu : la recherche en cours
+                // continue, pendule en marche.
+                searcher_->ponderhit();
             } else if (cmd == "quit") {
                 break;
             }
-            // ponderhit, debug, register : sans effet (pas de reflexion sur
-            // le temps adverse).
+            // debug, register : sans effet.
         }
         stop_search();
     }
@@ -192,6 +200,23 @@ private:
         if (name == "Hash" && !value.empty()) {
             int mb = std::atoi(value.c_str());
             if (mb >= 1 && mb <= 1024) searcher_.reset(new Searcher(mb));
+        } else if (name == "EvalFile") {
+            // Reseau NNUE ; vide (ou <empty>) : evaluation classique.
+            if (value.empty() || value == "<empty>") {
+                nnue::set_enabled(false);
+                log_line("evaluation classique");
+                return;
+            }
+            std::string error;
+            if (nnue::load(value, error)) {
+                nnue::set_enabled(true);
+                log_line("reseau NNUE charge : " + value);
+            } else {
+                log_line("reseau NNUE refuse (" + error + "), evaluation inchangee");
+                send("info string reseau NNUE refuse : " + error);
+            }
+            // La position courante a ete construite avec l'ancienne evaluation.
+            position_.refresh_accumulator();
         }
     }
 
@@ -239,11 +264,15 @@ private:
     void handle_go(std::istringstream& in) {
         double wtime = -1, btime = -1, winc = 0, binc = 0, movetime = -1;
         int depth = MAX_PLY;
-        bool infinite = false;
+        bool infinite = false, ponder = false;
         std::string token;
         while (in >> token) {
             if (token == "infinite") {
                 infinite = true;
+                continue;
+            }
+            if (token == "ponder") {
+                ponder = true;
                 continue;
             }
             double value;
@@ -268,7 +297,7 @@ private:
             limits = plan_time(TIME_BUDGET_MS, -1, 0, movetime);
             clock = "movetime " + fixed(movetime / 1000, 2) + "s";
         } else if (ms_left >= 0) {
-            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1);
+            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1, position_.fullmove_number());
             clock = "pendule " + fixed(ms_left / 1000, 1) + "s +" + fixed(increment / 1000, 1) + "s";
         } else if (depth < MAX_PLY) {
             clock = "profondeur " + std::to_string(depth);
@@ -277,9 +306,13 @@ private:
             clock = "pendule inconnue";
         }
         limits.max_depth = std::max(1, std::min(depth, MAX_PLY));
+        if (ponder) clock = "reflexion, " + clock;
 
         stop_flag_ = false;
         searcher_->clear_stop();
+        // Avant le lancement du thread : un ponderhit arrive aussitot apres
+        // `go ponder` ne doit pas etre perdu.
+        searcher_->set_pondering(ponder);
         const Position root = position_;
         Searcher* searcher = searcher_.get();
         thread_.start([this, root, limits, clock, infinite, searcher]() {
@@ -291,9 +324,13 @@ private:
                 for (Move m : info.pv) out << ' ' << move_to_uci(m);
                 send(out.str());
             });
-            // En mode infini, bestmove n'est envoye qu'apres stop.
-            while (infinite && !stop_flag_) sleep_ms(1);
-            send("bestmove " + (r.best == NO_MOVE ? std::string("0000") : move_to_uci(r.best)));
+            // En mode infini, bestmove n'est envoye qu'apres stop ; en
+            // reflexion, qu'apres ponderhit ou stop (meme si la recherche a
+            // fini avant, par exemple sur un mat).
+            while ((infinite || searcher->pondering()) && !stop_flag_) sleep_ms(1);
+            std::string reply = "bestmove " + (r.best == NO_MOVE ? std::string("0000") : move_to_uci(r.best));
+            if (r.ponder != NO_MOVE) reply += " ponder " + move_to_uci(r.ponder);
+            send(reply);
             log_move(root, r, limits, clock);
         });
     }
@@ -316,13 +353,17 @@ private:
             out << " | budget " << fixed(limits.soft_ms / 1000, 2) << "s (max " << fixed(limits.hard_ms / 1000, 2)
                 << "s)";
             if (r.extension > 1) out << ", prolonge x" << fixed(r.extension, 2);
-            out << " | recherche " << fixed(seconds, 2) << "s | profondeur " << r.depth << " | " << r.nodes
+            else if (r.extension < 1) out << ", raccourci x" << fixed(r.extension, 2);
+            out << " | recherche " << fixed(seconds, 2) << "s";
+            if (r.pondered_ms > 0) out << " dont " << fixed(r.pondered_ms / 1000, 2) << "s de reflexion";
+            out << " | profondeur " << r.depth << " | " << r.nodes
                 << " noeuds";
             if (seconds > 0) out << ", " << std::uint64_t(r.nodes / seconds) << " n/s";
             out << " | score " << uci_score(r.score);
             // Depasser la limite dure de plus de 50 ms n'est pas normal.
-            if (limits.hard_ms > 0 && r.elapsed_ms > limits.hard_ms + 50)
-                out << " | DEPASSEMENT +" << fixed((r.elapsed_ms - limits.hard_ms) / 1000, 2) << "s";
+            const double on_clock = r.elapsed_ms - r.pondered_ms;
+            if (limits.hard_ms > 0 && on_clock > limits.hard_ms + 50)
+                out << " | DEPASSEMENT +" << fixed((on_clock - limits.hard_ms) / 1000, 2) << "s";
         }
         log_line(out.str());
     }

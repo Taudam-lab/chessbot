@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **01/12/2026**.
+État au **07/12/2026**.
 
 ## Résumé
 
@@ -13,6 +13,12 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v2-pypy-warmup` | 20/09/2026 (image `v5`, tag 15:43) | Moteur sous PyPy, chauffe du JIT, gestion de l'incrément, `move_overhead` 2000 → 1000 ms | 6 | 83,3 % (5 V / 0 N / 1 D) |
 | `v3-pions-captures` | 29/11/2026 (image `v8` sur GCP, tag 22:34) | Structure de pions dans l'évaluation, générateur de captures maison pour la quiescence | – | – |
 | `v4-moteur-cpp` | 01/12/2026 (image `v9` sur GCP, tag 22:23) | Moteur réécrit en C++ (`engine/`), même algorithme que la v3, environ 30 fois plus rapide | – | – |
+| `v4-livre-elite` | 02/12/2026 (image `v10`, 22:14) | Même moteur, livre d'ouvertures tiré de la Lichess Elite Database | – | – |
+| `v5-nnue` | 06/12/2026 (image `v11`, tag 12:02) | Évaluation par réseau NNUE (768 → 256×2 → 1) à la place de l'évaluation classique | – | – |
+| `v5-livre-best-move` | 06/12/2026 (image `v13`, tag 13:16 UTC) | Même moteur ; le livre joue toujours son coup de plus gros poids (`best_move`) au lieu d'un tirage pondéré | – | – |
+| `v6-elagage` | 07/12/2026 (image `v16`, tag 20:47) | Reverse futility, futility et null move adaptatif dans la recherche ; part de la pendule selon l'avancement de la partie. +191 Elo en arène contre la `v15` | – | – |
+| `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
+| `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -36,6 +42,16 @@ ci-dessous a disparu le 23/11/2026.
 | 27/11 | `v7` (commit `cae88e5`) | Premier déploiement sur GCP |
 | 29/11 | `v8` (commit `551db83`) | Version `v3-pions-captures` |
 | 01/12 | `v9` (commit `eab0f4d`) | Version `v4-moteur-cpp` : moteur C++, PyPy retiré de l'image |
+| 02/12 | `v10` (commit `a26c8aa`) | Version `v4-livre-elite` : livre Lichess Elite |
+| 06/12 | `v11` (commit `16ea6cb`) | Version `v5-nnue` : réseau `net1.bin` chargé par l'option UCI `EvalFile` |
+| 06/12 | `v12` (commit `021965e`) | Même moteur (`v5-nnue`) ; matchmaking : défi après 1 min d'inactivité au lieu de 5, cadence Rapide ajoutée (10+1, 10+2, 10+5), plus de nouveau défi à un bot qui a refusé |
+| 06/12 | `v13` (commit `853dc28`) | Version `v5-livre-best-move` : `polyglot.selection: best_move` (même livre, même moteur, matchmaking de la `v12`) |
+| 06/12 | `v14` (commit `28cde81`) | Même moteur et même livre ; parties classées uniquement (`challenge.modes: [rated]`, `matchmaking.challenge_mode: rated`) |
+| 06/12 | `v15` | Même moteur ; livre reconstruit avec `--min-games 10` au lieu de 50 |
+| 07/12 | `v16` (commit `3a48686`) | Version `v6-elagage` : élagages de la recherche et gestion du temps (voir plus bas) |
+| 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
+| 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
+| 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -182,21 +198,123 @@ Arène, 40 parties en 30+0.3 avec les ouvertures du livre, moteur C++ contre la 
 environ deux fois plus lente que sous PyPy) : **38 V / 1 N / 1 D, 96,2 %**, au moins +400 Elo. Sur Lichess,
 face à des adversaires variés, on attend plutôt +200 à +400 Elo : à vérifier sur au moins 100 parties.
 
-## Expérience non déployée : le NNUE
+## v5 — `v5-nnue`
 
-Un réseau HalfKP (128×2-32-32, PyTorch) entraîné sur 1,5 million de positions de la base d'évaluations Lichess
-(`data/nnue_1500k.pt`) a été comparé à `evaluate()`.
+Image `chessbot-lichess-bot:v11` (commit `16ea6cb`). La recherche est celle de la v4 ; l'évaluation classique est
+remplacée par un réseau NNUE, `lichess-bot-service/net1.bin`, chargé par l'option UCI `EvalFile` de `config.yml`.
+Si le réseau ne se charge pas, le moteur le dit sur stderr et garde l'évaluation classique.
 
-| | `evaluate()` | NNUE (1,5 M) |
+### Le réseau
+
+- **Architecture** : 768 entrées (pièce × case, plateau retourné pour les Noirs, sans dépendance à la case du
+  roi), 256 neurones par perspective aux poids partagés, SCReLU, une sortie. Quantifié en int16 (`engine/src/nnue.*`).
+  L'accumulateur est mis à jour de façon différée : chaque coup note les pièces qui changent, le calcul se fait au
+  moment d'évaluer.
+- **Données** : 64,9 M de positions tirées de parties du moteur v4 contre lui-même, à 5 000 nœuds par coup, après
+  8 ou 9 demi-coups au hasard (`engine/build/datagen`). Seules les positions calmes sont gardées, avec le score de
+  la recherche et le résultat de la partie. Générées en 4 h sur une VM Spot c2d-highcpu-16
+  (`tools/gcp_datagen.sh`, environ 0,50 $).
+- **Entraînement** (`tools/train_nnue768.py`) : cible = 0,7 × sigmoid(score / 400) + 0,3 × résultat, 6 époques sur
+  48,9 M de positions (les 96 premières tranches), environ 28 000 positions/s sur le CPU du portable.
+  Perte de validation : 0,0119 après une époque, **0,0115** à la fin ; l'évaluation classique fait 0,0143 sur la
+  même mesure.
+
+### Vérifications
+
+- Évaluation entière du moteur identique à celle recalculée en numpy depuis le fichier exporté (2 438 positions).
+- Accumulateur différé identique à un recalcul complet aux feuilles d'arbres de 3 demi-coups, coups nuls compris
+  (`tool nnue-check`).
+- Sans réseau chargé : perft et `tools/check_engine.py` inchangés.
+- Dans l'image v11 : réseau chargé au démarrage par lichess-bot (`reseau NNUE charge`).
+
+### Mesures
+
+Arène en 10+0.1, ouvertures du livre de l'arène, moteur compilé en `-march=native`, réseau contre le même moteur
+avec l'évaluation classique :
+
+| Réseau | Parties | Résultat (V / N / D) | Score | Elo |
+|---|---|---|---|---|
+| Test local, 250 000 positions | 60 | 3 / 1 / 56 | 5,8 % | −483 |
+| `net1`, après 1 époque | 60 | 36 / 9 / 15 | 67,5 % | +127 [+47 ; +223] |
+| **`net1`, 6 époques (déployé)** | 200 | **158 / 25 / 17** | **85,2 %** | **+305 [+252 ; +372]** |
+
+Le réseau test, entraîné sur 2 500 parties, avait appris ses parties par cœur : c'est le volume de données qui a
+fait la différence.
+
+Vitesse : avec le réseau, la recherche est 1,9 fois plus lente sur le portable (`-march=native`), mais seulement
+12 % plus lente dans l'image v11 sur la machine de Cloud Build (2,47 M contre 2,81 M nœuds/s, profondeur 12 dans
+les deux cas). Le réseau a perdu 3 parties au temps sur 200 dans l'arène en 10+0.1 : à surveiller en bullet sur
+Lichess.
+
+### Le premier prototype (septembre, non déployé)
+
+Un réseau HalfKP (128×2-32-32, PyTorch, évalué en Python) entraîné sur 1,5 million d'évaluations Stockfish du dump
+Lichess perdait toutes ses parties, même à profondeur égale (10 sur 10 à profondeur 3) : retirer une dame adverse
+ne lui faisait gagner que +47 cp en moyenne, contre +898 pour `evaluate()`. Ses entrées dépendaient toutes de la
+case du roi, et 1,5 M de positions ne suffisaient pas à apprendre la valeur du matériel pour chaque case. Le
+réseau `net1` donne +1 100 cp pour la dame.
+
+## v6 — `v6-elagage`
+
+Image `chessbot-lichess-bot:v16` (commit `3a48686`). Même réseau et même livre que la `v15` ; deux changements
+dans `engine/src/search.cpp` :
+
+- **Élagages** : reverse futility (profondeur ≤ 6, marge 80 cp par demi-coup), futility des coups calmes
+  (profondeur ≤ 3, marge 80 + 100 cp par demi-coup) et null move adaptatif (R = 3 + profondeur / 4, seulement si
+  l'éval statique est au-dessus de beta). Les trois sont réservés aux nœuds hors PV.
+- **Gestion du temps** (commit `f2a2e75`) : la part de la pendule dépensée par coup suit l'avancement de la partie
+  (1/45 au début, 1/25 à partir du coup 40, au lieu de 1/30 fixe), et la limite souple est raccourcie (jusqu'à ×0,5)
+  quand le meilleur coup ne change plus.
+
+### Mesures
+
+Chaque élagage a d'abord été mesuré seul contre la recherche de la `v5` (branche `elagage`, où ils sont activables
+un par un ; 400 parties en 10+0.1, NNUE des deux côtés, ouvertures du livre de l'arène, VM c2d-highcpu-8) :
+
+| Technique | Elo | Marge à 95 % |
 |---|---|---|
-| RMSE contre Stockfish (50 000 positions hors entraînement) | 375 cp | **307 cp** |
-| Signe correct (Stockfish à plus de 100 cp d'écart) | 75,9 % | **82,9 %** |
-| Arène à profondeur fixe 3, 10 parties | **10 victoires** | 0 |
+| Reverse futility | **+135** | +105 à +166 |
+| Futility | **+63** | +35 à +92 |
+| Null move adaptatif | **+52** | +24 à +80 |
+| LMR logarithmique | +21 | −6 à +48 |
+| Fenêtre d'aspiration | +12 | −15 à +39 |
+| SEE en quiescence | +11 | −15 à +38 |
+| IIR | −15 | −43 à +13 |
+| LMP (3 + profondeur² coups) | environ −220 | arrêté après 168 parties |
+| **Les trois premières ensemble** | **+199** | +169 à +232 |
 
-Le NNUE évalue mieux les positions déjà décidées mais joue beaucoup moins bien : retirer une dame adverse ne lui
-fait gagner que +47 cp en moyenne (bruit de ±174), contre +898 pour `evaluate()`. Cause probable : sans
-features indépendantes de la case du roi, il n'apprend pas correctement la valeur du matériel. Il n'est pas
-déployé. Piste : lui faire apprendre la correction à ajouter à `evaluate()` plutôt que le score entier.
+Le LMP coupe trop de coups calmes pour la qualité de notre tri (historique sans malus, pas d'historique de
+continuation) : à retenter après avoir amélioré le tri des coups.
+
+Vérification finale, moteur de la `v16` (élagages + gestion du temps) contre celui de la `v15`, 200 parties en
+10+0.1 : **121 V / 58 N / 21 D, +191 Elo [+150 ; +238]**, aucune défaite au temps. Journaux :
+`data/arena_elagage_*.log` et `data/arena_v16_vs_v15.log`.
+
+## v7 — `v7-ponder`
+
+Image `chessbot-lichess-bot:v20` (commit `5cdd4ac`). Même réseau, même livre et même `move_overhead` que la
+`v19`. Le moteur réfléchit pendant que l'adversaire joue (`engine.ponder: true` dans la config de lichess-bot) :
+
+- après son coup, il annonce la réponse attendue (`bestmove X ponder Y`, deuxième coup de la variante
+  principale) ; lichess-bot lui fait alors chercher la position après Y (`go ponder`), pendule arrêtée, sans
+  limite de profondeur ;
+- si l'adversaire joue Y (`ponderhit`), la recherche continue : le coup part aussitôt si le temps déjà réfléchi
+  dépasse la limite souple, sinon la limite dure est comptée depuis le `ponderhit` ;
+- sinon (`stop`), la recherche repart de la position réelle.
+
+Le processeur de la VM, inoccupé pendant le coup adverse, sert ainsi à chercher. lichess-bot ne réfléchit pas sur
+le premier coup de la partie. L'arène sait faire réfléchir un moteur sur le temps adverse (bot `cpp-dev-ponder`,
+qui demande un cœur libre par moteur : `--workers` = la moitié des cœurs).
+
+Mesure sur GCP, moteur avec ponder contre le moteur de la `v16` sans ponder, 10+0.1, ouvertures du livre,
+4 parties en parallèle (c2d-highcpu-16) : **142 V / 150 N / 71 D sur 363 parties, +69 Elo [+42 ; +97]**, aucune
+défaite au temps (match arrêté avant 400 parties, le résultat étant stable depuis 150 parties). Journal :
+`data/arena_ponder_vs_v16.log`. Sur Lichess, face à des adversaires qui réfléchissent plus ou moins longtemps,
+on attend plutôt +30 à +50 Elo.
+
+Piste liée, non concluante seule : garder la table de transposition d'un coup à l'autre (branche
+`tt-persistante`), à égalité après 136 parties contre la `v16`. Avec le ponder, elle pourrait servir quand
+l'adversaire ne joue pas le coup attendu.
 
 ## Livre d'ouvertures
 
@@ -246,6 +364,55 @@ Blancs, +54 −25 =21 ; avec les Noirs, +44 −32 =24. Le gain mêle la qualité
 le temps gagné à la pendule (un coup du livre ne coûte rien). Reste à mesurer contre l'ancien livre,
 qui est la vraie référence en production.
 
+**Choix du coup : `best_move` depuis le 2026-12-06 (image v13, tag `v5-livre-best-move`).** Jusque-là,
+lichess-bot tirait au sort parmi les coups du livre selon leurs poids (`weighted_random`) ; il joue
+désormais toujours le coup de plus gros poids (parties × score, en pratique le plus joué). Arène
+(`--book-select-a best`), 200 parties en 10+0.1 depuis la position initiale, NNUE `net1` des deux côtés,
+`best_move` contre `weighted_random` : **+73 −57 =70, 54,0 %, +28 Elo [95 % : −11 à +67]**, probabilité
+de 92 % que `best_move` soit meilleur, non significatif. Avec les Blancs, +40 −26 =34 ; avec les Noirs,
++33 −31 =36. Ce que l'arène ne mesure pas : le bot devient prévisible, et un adversaire déterministe
+peut rejouer la même partie contre lui. Le livre suivi toujours en tête mène à la Najdorf (des deux
+côtés), à l'Espagnole Berlin avec 4.d3, et contre 1.d4 2.c4 à …e6 (plus d'Est-Indienne, qui faisait
+0 V / 1 N / 6 D avec les Noirs sur les 400 parties précédentes) ; contre 1.Cf3 le bot retombe toutefois
+dans une Est-Indienne en fianchetto.
+
+**1...e5 plutôt que 1...c5 depuis le 2026-12-07 (image v17).** En `best_move`, le livre répondait
+toujours 1...c5 à 1.e4 (poids 64 396 contre 55 708 pour 1...e5). Arène en auto-jeu (NNUE contre NNUE,
+20+0.2, livre pondéré, départ depuis les lignes `e4 c5` ou `e4 e5` de `OPENING_LINES`, option
+`--opening-prefix`) : les Noirs font environ 47 % en Sicilienne contre 51 % en 1.e4 e5 sur environ 250
+parties chacune, écart non significatif (marge d'environ ±7 points sur la différence). Sur Lichess, la
+Sicilienne paraissait au contraire meilleure avec les Noirs (76 % sur 27 parties), mais ses adversaires
+sont nettement plus forts en moyenne. Choix de l'utilisateur. `tools/book_prefer.py --moves "e4" --play e5`
+est à relancer après chaque reconstruction du livre.
+
+**Seuil abaissé à 10 parties depuis le 2026-12-06 (image v15).** Même source, `--min-games 10` (nouvelle
+valeur par défaut de `tools/build_book.py`) : 56 303 coups sur 43 262 positions (880 Ko). Le seuil limitait
+peu le livre : rejoué sur les 400 dernières parties du bot, il en sortait parce que l'adversaire jouait un
+coup absent dans 72 parties avec le seuil 50, 46 avec 10 (41 avec 5, pour un livre deux fois plus gros).
+Sur les 24 parties jouées en `best_move`, le livre aurait fourni 6,5 coups par partie au lieu de 6,1. Le
+coup principal ne change que dans 20 des 3 785 positions déjà couvertes que le bot a rencontrées. Gain
+attendu : surtout du temps à la pendule après une déviation rare de l'adversaire ; non mesurable en arène
+(qui ne reproduit pas ces déviations). Les coups vraiment exotiques (1.e4 a5, 1.e4 Ca6) restent hors livre.
+
+Bilan des ouvertures sur les 696 dernières parties classées (score comparé au score attendu d'après les
+classements) : avant le livre Elite, le moteur choisissait lui-même 1.Cc3 avec les Blancs (48 parties,
+−8,5 points) et 1.e4 Cc6 avec les Noirs (64 parties, −16 points). Ces coups ont disparu depuis le livre
+Elite, et sur ses 139 parties le bot score au-dessus de l'attendu quel que soit le moment où il sort du livre.
+
+## Latence et `move_overhead`
+
+`move_overhead` est une marge que lichess-bot retire de la pendule annoncée au moteur, en plus du temps écoulé
+depuis la réception du coup adverse (déjà décompté). Elle ne s'additionne pas d'un coup à l'autre : elle ne
+change le temps de réflexion que d'environ `marge / 25` par coup, et compte surtout quand la pendule est presque
+vide, car la limite dure du moteur est la moitié du temps restant.
+
+Mesure du 2026-12-07, sur les journaux Cloud Logging du moteur C++ (424 parties, 18 700 coups depuis le
+01/12) : temps facturé par Lichess (écart de pendule entre deux coups + incrément) moins temps de recherche
+du moteur. **Médiane 40 ms, 99e centile 100 ms, 99,9e centile 270 ms**, quelques pics isolés de 1 à 2 s.
+La marge passe donc de 1 000 à 500 ms (image `v19`). Sur 461 parties depuis le 01/12, 2 défaites au temps
+(`BN5t1nAp` le 02/12, `G6FKfiB4` le 04/12), toutes deux avec l'ancienne gestion du temps (le bot jouait sur
+l'incrément avec 5 à 9 s à la pendule), pas à cause de la latence.
+
 ## Suivre les résultats
 
 ```bash
@@ -258,8 +425,7 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
 
 ## À faire
 
-- Suivre la v4 sur Lichess (score, défaites au temps en bullet) ; `move_overhead` (1 000 ms) pourra sans doute
-  baisser, le moteur démarrant désormais instantanément.
+- Suivre la v4 sur Lichess (score, défaites au temps en bullet).
 - Prochaines améliorations du moteur C++ : table de transposition conservée d'un coup à l'autre, élagages
   (reverse futility, late move pruning, fenêtres d'aspiration), à valider dans l'arène contre la v4.
 - Accumuler des parties en v3 et vérifier en bullet que la pendule ne se vide pas (voir les défaites au temps de
@@ -270,6 +436,9 @@ Il faut au moins 50 à 100 parties par version avant qu'une différence de score
   l'adversaire.
 - Mesurer l'effet du livre Elite sur Lichess (`lichess_stats stats Taudambot`, version `v4-livre-elite`), et dans
   l'arène contre l'ancien livre.
+- Suivre `v5-livre-best-move` sur Lichess : score, parties rejouées à l'identique contre un même bot ; revenir à
+  `weighted_random` (ou relever `--min-share`) si le bot se fait piéger dans une ligne.
 - Table de transposition conservée d'un coup à l'autre, et profilage de la recherche.
-- NNUE : essai de la correction résiduelle (Stockfish − `evaluate()`), sans intention de déployer avant qu'il
-  gagne en arène.
+- NNUE : suivre la v5 sur Lichess (défaites au temps en bullet) ; mesurer en cadence plus lente (60+1) sur GCP ;
+  deuxième génération de données jouées avec `net1` (`datagen --net`), en ajoutant les 16 M de positions non
+  utilisées par `net1`.

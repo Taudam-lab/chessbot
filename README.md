@@ -75,7 +75,9 @@ Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
 | `train_baseline_eval` | baselines de comparaison : moyenne, régression sur le matériel, `evaluate()` actuel |
 | `selfplay` | fait jouer le bot contre lui-même (ligne d'ouverture écrite à la main de `build_book` + coups aléatoires, arbitrage des parties jouées d'avance) et enregistre chaque position avec le résultat final, pour `tune_eval` (`--games 6000 --time-budget 0.05 --out data/selfplay.jsonl`) |
 | `tune_eval` | Texel tuning : règle les constantes de `evaluation.py` sur les positions calmes d'un fichier, soit contre l'évaluation Stockfish (`cp`, dump Lichess), soit contre le résultat des parties (`result`, fichier de `selfplay`). `--mode shared` garde la structure actuelle, `--mode tapered` sépare milieu de partie et finale pour toutes les pièces, `--symmetric` impose des tables symétriques gauche-droite. Écrit `data/tuned_<mode>[_wdl][_sym].json` et `.py.txt` ; ne modifie pas `evaluation.py`. Pour tester le résultat : `arena --bot-a normal --eval-a data/tuned_shared_wdl_sym.json --bot-b normal --openings`. Contre Stockfish, le résultat perdait 63 à 100 Elo en match |
-| `train_nnue` | entraîne le prototype NNUE (HalfKP 128×2-32-32, PyTorch) |
+| `train_nnue768` | entraîne le NNUE du moteur C++ (768 → 256×2 → 1, SCReLU) sur les parties de `datagen`, et l'exporte au format du moteur (`--data "data/datagen/*/*.zst" --out data/nnue/net1` → `net1.bin`) ; `--check net1.bin` évalue des FEN avec le réseau quantifié, pour comparer au moteur (`engine/build/tool nnue-eval`) |
+| `gcp_datagen.sh` | fait tourner `engine/build/datagen` (le moteur contre lui-même, à nombre de nœuds fixe) sur une VM Spot GCP éphémère, un processus par vCPU, et rapatrie les données par tranches compressées dans `data/datagen/<vm>/` (`bash tools/gcp_datagen.sh --hours 4`) |
+| `train_nnue` | entraîne l'ancien prototype NNUE (HalfKP 128×2-32-32, PyTorch, évalué en Python) |
 | `arena_nnue` | fait jouer le NNUE contre un bot du registre, à temps égal ou à profondeur fixe (`--depth`) |
 | `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
 | `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
@@ -97,7 +99,14 @@ Le dossier `data/` est ignoré par git.
 
 ### Où en est le NNUE
 
-C'est un prototype de recherche, pas encore un moteur déployé. Le réseau est évalué en PyTorch, avec un accumulateur recalculé à zéro à chaque position (pas de mise à jour incrémentale), donc plus lent par nœud que `evaluate()`. Selon `tools/diagnose_nnue_speed.py`, ce coût n'explique qu'une partie de la défaite en arène : à profondeur égale, le prototype perd aussi. L'optimisation incrémentale n'a de sens qu'une fois l'évaluation elle-même meilleure que l'actuelle.
+Le premier prototype (HalfKP, évalué en PyTorch, entraîné sur les évaluations Stockfish du dump Lichess) perdait même à profondeur égale : il n'avait pas appris la valeur du matériel (voir `VERSIONS.md`).
+
+Deuxième essai, dans le moteur C++ :
+
+1. **Données** : `engine/build/datagen` fait jouer le moteur contre lui-même à nombre de nœuds fixe et enregistre chaque position calme avec le score de la recherche et le résultat final (`tools/gcp_datagen.sh` pour le faire sur GCP).
+2. **Réseau** : 768 entrées (pièce × case, sans dépendance à la case du roi), 256 neurones par perspective, SCReLU ; entraîné par `tools/train_nnue768.py` sur un mélange du score et du résultat.
+3. **Moteur** : `engine/src/nnue.*`, accumulateur tenu à jour à chaque pose ou retrait de pièce, évaluation en entiers ; activé par l'option UCI `EvalFile`. Sans réseau chargé, le moteur garde l'évaluation classique.
+4. **Mesure** : arène `--bot-a cpp-dev --eval-a data/nnue/net1.bin --bot-b cpp`, puis éventuellement une deuxième génération de données jouée avec le réseau (`datagen --net`).
 
 ## Déploiement
 

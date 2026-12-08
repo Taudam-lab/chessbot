@@ -14,6 +14,11 @@ Options :
   `tools/build_book.py`, couleurs inversees entre les deux parties de la paire.
   Sans cela toutes les parties partent de la position initiale et se
   ressemblent beaucoup.
+- `--opening-prefix "e4 c5"` : avec `--openings`, ne garde que les lignes qui
+  commencent par ces coups (ici les Siciliennes), pour mesurer le bot sur une
+  famille d'ouvertures.
+- `--start-moves "d4 d5"` : toutes les parties partent de ces coups (le livre,
+  s'il y en a un, prend le relais), couleurs inversees une partie sur deux.
 - `--workers N` : parties en parallele, une par process (la recherche est
   CPU-bound, des fils seraient bloques par le GIL).
 - `--book-a FICHIER` / `--book-b FICHIER` : le bot joue d'abord dans un livre
@@ -22,8 +27,12 @@ Options :
   joue un coup tire au sort selon les poids, sans reflechir (sa pendule ne perd
   presque rien et gagne l'increment). Sert a mesurer l'apport d'un livre :
   `--book-a lichess-bot-service/book.bin` contre le meme bot sans livre.
+  `--book-select-a best` (ou `-b`) joue toujours le coup de plus gros poids,
+  comme `selection: best_move` dans lichess-bot.
 - `--eval-a FICHIER` / `--eval-b FICHIER` : remplace l'evaluation du bot par
-  une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`).
+  une evaluation reglee (`data/tuned_<mode>.json`, cf. `tools/tune_eval.py`),
+  ou, pour un moteur UCI (`cpp`, `cpp-dev`), par un reseau NNUE (`.bin` de
+  `tools/train_nnue768.py`, passe en option UCI `EvalFile`).
   Le reste du bot (recherche, gestion du temps) ne change pas : on mesure
   l'effet des seules constantes.
 
@@ -92,12 +101,18 @@ class TimeControl:
 BOOK_MAX_PLIES = 10 * 2 - 1
 
 
+#: Choix du coup dans le livre, comme `polyglot.selection` de lichess-bot :
+#: tirage pondere (`weighted_random`) ou coup de plus gros poids (`best_move`).
+BOOK_SELECTIONS = ("weighted", "best")
+
+
 class BookBot:
     """Un bot qui joue d'abord dans un livre Polyglot, comme lichess-bot."""
 
-    def __init__(self, bot, book_path: str) -> None:
+    def __init__(self, bot, book_path: str, selection: str = "weighted") -> None:
         self.bot = bot
         self.book_path = book_path
+        self.selection = selection
         self._reader: chess.polyglot.MemoryMappedReader | None = None
 
     def __getattr__(self, name: str):
@@ -108,6 +123,8 @@ class BookBot:
             if self._reader is None:
                 self._reader = chess.polyglot.open_reader(self.book_path)
             try:
+                if self.selection == "best":
+                    return self._reader.find(board).move
                 return self._reader.weighted_choice(board).move
             except IndexError:  # position absente du livre
                 pass
@@ -209,15 +226,33 @@ def _play_game(
     return GameResult(winner, on_time=False, clocks=clock_pair())
 
 
-def _game_specs(games: int, openings: bool) -> list[_GameSpec]:
+def _opening_lines(prefix: str | None = None) -> list:
+    """Lignes de `OPENING_LINES` qui commencent par les coups `prefix` (SAN
+    separes par des espaces, ex. "e4 c5"), ou toutes sans prefixe."""
+    if not prefix:
+        return OPENING_LINES
+    wanted = prefix.split()
+    lines = [line for line in OPENING_LINES if line[1][: len(wanted)] == wanted]
+    if not lines:
+        raise SystemExit(f"Aucune ligne d'ouverture ne commence par {prefix!r}")
+    return lines
+
+
+def _game_specs(
+    games: int, openings: bool, opening_prefix: str | None = None, start_moves: str | None = None
+) -> list[_GameSpec]:
     """Parties appariees : A joue Blancs sur les parties paires, Noirs sur les
     impaires, et les deux parties d'une paire partent de la meme ouverture.
     Sans cela, l'avantage du trait et le choix d'ouverture fausseraient le
-    score."""
+    score. `opening_prefix` restreint les ouvertures a une famille ;
+    `start_moves` fait partir toutes les parties des memes coups."""
+    if start_moves:
+        return [_GameSpec(index, index % 2 == 0, start_moves, tuple(start_moves.split())) for index in range(games)]
+    lines = _opening_lines(opening_prefix)
     specs = []
     for index in range(games):
         if openings:
-            name, moves, _weight = OPENING_LINES[(index // 2) % len(OPENING_LINES)]
+            name, moves, _weight = lines[(index // 2) % len(lines)]
             specs.append(_GameSpec(index, index % 2 == 0, name, tuple(moves)))
         else:
             specs.append(_GameSpec(index, index % 2 == 0, None, ()))
@@ -229,16 +264,22 @@ def _play_spec(bot_a, bot_b, spec: _GameSpec, max_plies: int, time_control) -> G
     return _play_game(white, black, max_plies, time_control, spec.opening)
 
 
-def _resolve_bot(name: str, eval_path: str | None = None, book_path: str | None = None):
+def _resolve_bot(
+    name: str, eval_path: str | None = None, book_path: str | None = None, book_select: str = "weighted"
+):
     """Bot du registre, avec au besoin une evaluation reglee a la place de la
     sienne et un livre d'ouvertures. None si le nom est inconnu."""
     bot = get_bot(name)
     if bot is not None and book_path is not None:
         if not os.path.exists(book_path):
             raise SystemExit(f"Livre introuvable : {book_path}")
-        return BookBot(_resolve_bot(name, eval_path), book_path)
+        return BookBot(_resolve_bot(name, eval_path), book_path, book_select)
     if bot is None or eval_path is None:
         return bot
+    if hasattr(bot, "options") and eval_path.endswith(".bin"):
+        if not os.path.exists(eval_path):
+            raise SystemExit(f"Reseau introuvable : {eval_path}")
+        return replace(bot, options={**bot.options, "EvalFile": os.path.abspath(eval_path)})
     if not hasattr(bot, "evaluate_fn"):
         raise SystemExit(f"{name} n'a pas d'evaluation a remplacer")
     # Import tardif : l'arene reste utilisable sans ce module.
@@ -257,11 +298,14 @@ def _play_spec_by_name(
     eval_b: str | None = None,
     book_a: str | None = None,
     book_b: str | None = None,
+    book_select_a: str = "weighted",
+    book_select_b: str = "weighted",
 ) -> tuple[_GameSpec, GameResult]:
     """Point d'entree d'un worker. Les bots sont retrouves par leur nom : seuls
     des noms, des chemins et des resultats traversent la frontiere entre
     process."""
-    bot_a, bot_b = _resolve_bot(name_a, eval_a, book_a), _resolve_bot(name_b, eval_b, book_b)
+    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
+    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
     return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
 
 
@@ -294,13 +338,15 @@ def run_match_with_bots(
     max_plies: int,
     time_control: TimeControl | None = None,
     openings: bool = False,
+    opening_prefix: str | None = None,
+    start_moves: str | None = None,
 ) -> _Score:
     """Comme `run_match`, mais avec des bots deja instancies, en sequence :
     permet de tester un bot hors registre (ex. `tools/arena_nnue.py`) sans
     passer par `get_bot`.
     """
     score = _Score()
-    for spec in _game_specs(games, openings):
+    for spec in _game_specs(games, openings, opening_prefix, start_moves):
         result = _play_spec(bot_a, bot_b, spec, max_plies, time_control)
         _record_and_print(spec, result, games, score)
     return score
@@ -318,9 +364,13 @@ def run_match(
     eval_b: str | None = None,
     book_a: str | None = None,
     book_b: str | None = None,
+    book_select_a: str = "weighted",
+    book_select_b: str = "weighted",
+    opening_prefix: str | None = None,
+    start_moves: str | None = None,
 ) -> _Score:
-    bot_a = _resolve_bot(name_a, eval_a, book_a)
-    bot_b = _resolve_bot(name_b, eval_b, book_b)
+    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
+    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
     if bot_a is None:
         raise SystemExit(f"Bot inconnu : {name_a}")
     if bot_b is None:
@@ -336,15 +386,18 @@ def run_match(
                 )
 
     if workers <= 1:
-        return run_match_with_bots(bot_a, bot_b, games, max_plies, time_control, openings)
+        return run_match_with_bots(
+            bot_a, bot_b, games, max_plies, time_control, openings, opening_prefix, start_moves
+        )
 
     score = _Score()
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [
             pool.submit(
-                _play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b, book_a, book_b
+                _play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b, book_a, book_b,
+                book_select_a, book_select_b,
             )
-            for spec in _game_specs(games, openings)
+            for spec in _game_specs(games, openings, opening_prefix, start_moves)
         ]
         for future in as_completed(futures):
             spec, result = future.result()
@@ -352,8 +405,10 @@ def run_match(
     return score
 
 
-def _label(name: str, eval_path: str | None, book_path: str | None) -> str:
+def _label(name: str, eval_path: str | None, book_path: str | None, book_select: str = "weighted") -> str:
     extras = [os.path.basename(path) for path in (eval_path, book_path) if path is not None]
+    if book_path is not None:
+        extras[-1] += f" {book_select}"
     return f"{name}[{', '.join(extras)}]" if extras else name
 
 
@@ -371,12 +426,34 @@ def main() -> None:
     parser.add_argument(
         "--openings", action="store_true", help="Faire partir chaque paire de parties d'une ligne de theorie"
     )
+    parser.add_argument(
+        "--opening-prefix",
+        default=None,
+        help='Avec --openings, ne garder que les lignes qui commencent par ces coups (ex. "e4 c5")',
+    )
+    parser.add_argument(
+        "--start-moves",
+        default=None,
+        help='Faire partir toutes les parties de ces coups (ex. "d4 d5"), couleurs inversees une partie sur deux',
+    )
     parser.add_argument("--workers", type=int, default=1, help="Parties jouees en parallele (defaut : %(default)s)")
     parser.add_argument("--eval-a", default=None, help="Evaluation reglee pour A (data/tuned_<mode>.json)")
     parser.add_argument("--eval-b", default=None, help="Evaluation reglee pour B")
     parser.add_argument("--book-a", default=None, help="Livre Polyglot joue par A, comme lichess-bot")
     parser.add_argument("--book-b", default=None, help="Livre Polyglot joue par B")
+    for side in ("a", "b"):
+        parser.add_argument(
+            f"--book-select-{side}",
+            choices=BOOK_SELECTIONS,
+            default="weighted",
+            help=f"Choix du coup dans le livre de {side.upper()} : tirage pondere ou coup de plus gros poids "
+            "(defaut : %(default)s)",
+        )
     args = parser.parse_args()
+    if args.opening_prefix and not args.openings:
+        parser.error("--opening-prefix demande --openings")
+    if args.start_moves and args.openings:
+        parser.error("--start-moves et --openings s'excluent")
 
     workers = args.workers
     if args.tc is not None:
@@ -389,15 +466,18 @@ def main() -> None:
             workers = max_workers
 
     cadence = f"pendule {args.tc}" if args.tc is not None else "budget fixe par coup"
-    label_a = _label(args.bot_a, args.eval_a, args.book_a)
-    label_b = _label(args.bot_b, args.eval_b, args.book_b)
+    label_a = _label(args.bot_a, args.eval_a, args.book_a, args.book_select_a)
+    label_b = _label(args.bot_b, args.eval_b, args.book_b, args.book_select_b)
     print(
         f"{label_a} (A) contre {label_b} (B) : {args.games} parties, {cadence}, "
-        f"{'ouvertures du livre' if args.openings else 'position initiale'}, {workers} worker(s)"
+        f"{'ouvertures du livre' if args.openings else 'position initiale'}"
+        f"{f' commencant par {args.opening_prefix}' if args.opening_prefix else ''}"
+        f"{f', depart apres {args.start_moves}' if args.start_moves else ''}, {workers} worker(s)"
     )
     score = run_match(
         args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
-        args.eval_a, args.eval_b, args.book_a, args.book_b,
+        args.eval_a, args.eval_b, args.book_a, args.book_b, args.book_select_a, args.book_select_b,
+        args.opening_prefix, args.start_moves,
     )
 
     total = score.wins_a + score.wins_b + score.draws

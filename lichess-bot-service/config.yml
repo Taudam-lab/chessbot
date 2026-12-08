@@ -7,20 +7,21 @@ engine:
   dir: "./engines/"
   name: "taudambot"                # moteur C++ (engine/), compile dans le Dockerfile
   protocol: "uci"
-  ponder: false                    # pas de reflexion sur le temps adverse (ponderhit ignore).
+  ponder: true                     # reflexion sur le temps adverse (go ponder / ponderhit), +70 Elo en arene.
 
   # Livre Polyglot genere par tools/build_book.py a partir de la Lichess Elite
-  # Database (cf. VERSIONS.md) : il varie les ouvertures et epargne la recherche
-  # sur les premiers coups. weighted_random ignore min_weight : les coups a ne pas
-  # jouer sont deja ecartes a la construction du livre. max_depth compte en coups
-  # complets (10 = 20 demi-coups, la profondeur du livre).
+  # Database (cf. VERSIONS.md) : il epargne la recherche sur les premiers coups.
+  # best_move joue toujours le coup de plus gros poids (parties x score, donc en
+  # pratique le plus joue) ; weighted_random tirait au sort selon les poids.
+  # Les coups a ne pas jouer sont deja ecartes a la construction du livre.
+  # max_depth compte en coups complets (10 = 20 demi-coups, la profondeur du livre).
   polyglot:
     enabled: true
     book:
       standard:
         - engines/book.bin
     min_weight: 1
-    selection: "weighted_random"
+    selection: "best_move"
     max_depth: 10
     normalization: "none"
 
@@ -46,16 +47,23 @@ engine:
     gaviota:
       enabled: false
 
-  # Le moteur annonce une seule option, Hash (16 Mo par defaut). La table est
-  # videe a chaque coup : une table plus grande couterait plus cher a vider
-  # qu'elle ne rapporterait en bullet. uci_options reste donc vide.
+  # Hash reste a 16 Mo par defaut : la table est videe a chaque coup, une table
+  # plus grande couterait plus cher a vider qu'elle ne rapporterait en bullet.
+  # EvalFile : reseau NNUE (engine/src/nnue.*, entraine par
+  # tools/train_nnue768.py), copie dans l'image par le Dockerfile. S'il ne se
+  # charge pas, le moteur garde l'evaluation classique et le dit sur stderr.
+  uci_options:
+    EvalFile: /lichess-bot/engines/net1.bin
 
   silence_stderr: false
 
 abort_time: 30
 fake_think_time: false
 rate_limiting_delay: 0
-move_overhead: 1000
+# Marge retiree de la pendule annoncee au moteur. Mesure du 07/12 sur 18 700 coups
+# (moteur C++) : Lichess facture en mediane 40 ms de plus que la recherche,
+# 100 ms au 99e centile, 270 ms au 99,9e (quelques pics rares de 1 a 2 s).
+move_overhead: 500
 max_takebacks_accepted: 0
 quit_after_all_games_finish: false
 
@@ -85,8 +93,7 @@ challenge:
     - blitz
     - rapid
     - classical
-  modes:
-    - casual
+  modes:                           # parties classees uniquement (pas de casual)
     - rated
   bullet_requires_increment: false
   max_simultaneous_games_per_user: 5
@@ -101,15 +108,19 @@ matchmaking:
   allow_matchmaking: true
   allow_during_games: false
   challenge_variant: "random"
-  challenge_timeout: 5             # Lance un defi apres 5 min d'inactivite.
+  challenge_timeout: 1             # Lance un defi apres 1 min d'inactivite.
+  # Temps de base et increment tires au hasard, independamment : 600 s donne
+  # une partie Rapide (10+1, 10+2, 10+5), les autres du bullet ou du blitz.
   challenge_initial_time:
     - 60
     - 180
+    - 600
   challenge_increment:
     - 1
     - 2
+    - 5
   opponent_rating_difference: 300
   rating_preference: "none"
-  challenge_mode: "random"
-  challenge_filter: "none"
+  challenge_mode: "rated"          # ne propose que des parties classees
+  challenge_filter: "coarse"       # ne redefie pas un bot qui a refuse
   include_challenge_block_list: false

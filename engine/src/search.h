@@ -27,13 +27,20 @@ struct SearchLimits {
     // recherche est coupee net. En millisecondes ; <= 0 = pas de limite.
     double soft_ms = 0;
     double hard_ms = 0;
+    // Memes limites en noeuds (0 = pas de limite) : une recherche limitee
+    // ainsi joue pareil quelle que soit la charge de la machine, ce que veut
+    // la generation de donnees (`datagen`).
+    std::uint64_t soft_nodes = 0;
+    std::uint64_t hard_nodes = 0;
     bool use_quiescence = true;
 };
 
-// Budget d'un coup, comme `MinimaxBot.search` en Python.
+// Budget d'un coup (meme principe que `MinimaxBot.search` en Python).
 // `time_budget_ms` : plafond du bot ; `ms_left` < 0 : pas de pendule ;
-// `movetime_ms` >= 0 : temps impose pour ce coup.
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms);
+// `movetime_ms` >= 0 : temps impose pour ce coup ; `fullmove` : numero du coup
+// dans la partie, qui regle la part de la pendule a depenser.
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms,
+                       int fullmove = 1);
 
 struct SearchInfo {
     int depth;
@@ -45,11 +52,13 @@ struct SearchInfo {
 
 struct SearchResult {
     Move best = NO_MOVE;
+    Move ponder = NO_MOVE;  // reponse attendue de l'adversaire (2e coup de la variante principale)
     int score = 0;
     int depth = 0;  // derniere profondeur terminee
     std::uint64_t nodes = 0;
     double elapsed_ms = 0;
-    double extension = 1.0;  // facteur applique a la limite souple
+    double pondered_ms = 0;  // part de elapsed_ms passee en reflexion, pendule arretee
+    double extension = 1.0;  // facteur applique a la limite souple (< 1 : coup stable)
 };
 
 class Searcher {
@@ -67,6 +76,15 @@ public:
     // l'appelant de le baisser avec `clear_stop` avant de lancer la recherche.
     void stop() { stop_requested_ = true; }
     void clear_stop() { stop_requested_ = false; }
+
+    // Reflexion sur le temps adverse (UCI `go ponder`). A poser avant de
+    // lancer la recherche : la pendule ne court pas, la recherche approfondit
+    // sans limite de temps. `ponderhit` (l'adversaire a joue le coup attendu)
+    // met la pendule en marche : la limite souple compte le temps deja
+    // reflechi, la limite dure part du ponderhit.
+    void set_pondering(bool on) { pondering_ = on; }
+    void ponderhit() { pondering_ = false; }
+    bool pondering() const { return pondering_; }
 
     // Graine du melange des coups a la racine : fixe pour des essais
     // reproductibles, sinon tiree de l'horloge.
@@ -90,6 +108,8 @@ private:
     int capture_score(Move m) const;
     bool is_draw() const;
     void check_time();
+    void poll_ponderhit();
+    double hard_deadline() const;
     double elapsed_ms() const;
     std::vector<Move> principal_variation(Move first, int max_length);
     void record_killer(Move m, int ply);
@@ -110,6 +130,12 @@ private:
     // Horloge en millisecondes depuis le debut de la recherche.
     std::int64_t start_ticks_ = 0;
     double hard_deadline_ms_ = 0;
+    double soft_deadline_ms_ = 0;
+    // Ecrit par le thread UCI ; le reste n'est lu que par la recherche.
+    std::atomic<bool> pondering_{false};
+    bool ponder_search_ = false;  // recherche lancee par `go ponder`
+    double ponderhit_ms_ = -1;    // instant du ponderhit vu par la recherche (< 0 : pas encore)
+    bool ponder_stop_ = false;    // au ponderhit, le temps prevu etait deja ecoule
 };
 
 }  // namespace chess
