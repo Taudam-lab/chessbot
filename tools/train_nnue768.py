@@ -196,7 +196,7 @@ def black_view(pieces: np.ndarray) -> np.ndarray:
     return np.where(pieces == PAD, PAD, flipped)
 
 
-def to_tensors(batch: dict[str, np.ndarray], wdl: float):
+def to_tensors(batch: dict[str, np.ndarray], wdl: float, device: str = "cpu"):
     import torch
 
     pieces = batch["pieces"].astype(np.int64)
@@ -206,12 +206,8 @@ def to_tensors(batch: dict[str, np.ndarray], wdl: float):
     result = batch["result"].astype(np.float32) / 2
     result = np.where(stm == 0, result, 1 - result)
     target = (1 - wdl) / (1 + np.exp(-score / SCALE)) + wdl * result
-    return (
-        torch.from_numpy(pieces),
-        torch.from_numpy(black_view(pieces)),
-        torch.from_numpy(stm),
-        torch.from_numpy(target.astype(np.float32)),
-    )
+    arrays = (pieces, black_view(pieces), stm, target.astype(np.float32))
+    return tuple(torch.from_numpy(a).to(device, non_blocking=True) for a in arrays)
 
 
 def float_eval(model, fens: list[str]) -> list[float]:
@@ -221,20 +217,21 @@ def float_eval(model, fens: list[str]) -> list[float]:
     pieces = np.array([f + [PAD] * (MAX_PIECES - len(f)) for f, _ in feats], dtype=np.int64)
     stm = np.array([s for _, s in feats], dtype=np.int64)
     with torch.no_grad():
-        out = model(torch.from_numpy(pieces), torch.from_numpy(black_view(pieces)), torch.from_numpy(stm))
-    return (out * SCALE).tolist()
+        device = next(model.parameters()).device
+        out = model(*(torch.from_numpy(a).to(device) for a in (pieces, black_view(pieces), stm)))
+    return (out * SCALE).cpu().tolist()
 
 
 # --- Export et evaluation quantifiee -----------------------------------------
 
 
 def export(model, path: str) -> None:
-    ft = model.ft.weight.detach().numpy()[:INPUTS]
+    ft = model.ft.weight.detach().cpu().numpy()[:INPUTS]
     arrays = (
         np.round(ft * QA).astype("<i2"),
-        np.round(model.ft_bias.detach().numpy() * QA).astype("<i2"),
-        np.round(model.out.weight.detach().numpy()[0] * QB).astype("<i2"),
-        np.array([round(float(model.out.bias.detach()[0]) * QA * QB)], dtype="<i4"),
+        np.round(model.ft_bias.detach().cpu().numpy() * QA).astype("<i2"),
+        np.round(model.out.weight.detach().cpu().numpy()[0] * QB).astype("<i2"),
+        np.array([round(float(model.out.bias.detach().cpu()[0]) * QA * QB)], dtype="<i4"),
     )
     with open(path, "wb") as f:
         f.write(b"TDNN" + struct.pack("<III", 1, INPUTS, ft.shape[1]))
@@ -321,9 +318,9 @@ def train(args) -> None:
     print(f"validation : {val_n} positions", flush=True)
 
     Net = _torch_model()
-    model = Net(args.hidden)
+    model = Net(args.hidden).to(args.device)
     if args.resume:
-        model.load_state_dict(torch.load(args.resume))
+        model.load_state_dict(torch.load(args.resume, map_location=args.device))
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
     train_positions = sum(sizes) - (sizes[-1] if len(caches) >= 2 else 0)
     steps_per_epoch = max(1, train_positions // args.batch_size)
@@ -332,7 +329,7 @@ def train(args) -> None:
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lambda step: 0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * min(step, total_steps) / total_steps))
     )
-    val_t = to_tensors(val, args.wdl)
+    val_t = to_tensors(val, args.wdl, args.device)
 
     def val_loss() -> float:
         model.eval()
@@ -347,7 +344,7 @@ def train(args) -> None:
     for epoch in range(args.epochs):
         start, seen, running = time.time(), 0, 0.0
         for batch in batches(train_caches, args.batch_size, args.shuffle_files, rng):
-            white, black, stm, target = to_tensors(batch, args.wdl)
+            white, black, stm, target = to_tensors(batch, args.wdl, args.device)
             pred = torch.sigmoid(model(white, black, stm))
             loss = ((pred - target) ** 2).mean()
             optimizer.zero_grad(set_to_none=True)
@@ -368,6 +365,8 @@ def train(args) -> None:
         print("   " + ", ".join(f"{name} {cp:+.0f}" for (name, _), cp in zip(SANITY_FENS, evals)), flush=True)
         torch.save(model.state_dict(), args.out + ".pt")
         export(model, args.out + ".bin")
+        # Un reseau par epoque, pour mesurer les epoques intermediaires dans l'arene.
+        export(model, f"{args.out}-e{epoch + 1}.bin")
     print(f"reseau ecrit : {args.out}.bin", flush=True)
 
 
@@ -391,6 +390,7 @@ def main() -> None:
     parser.add_argument("--shuffle-files", type=int, default=8, help="fichiers melanges ensemble")
     parser.add_argument("--val-positions", type=int, default=200_000)
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 4)
+    parser.add_argument("--device", default="cpu", help="cpu ou cuda (GPU)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--resume", help="poids .pt de depart")
     parser.add_argument("--check", metavar="RESEAU", help="evalue les FEN de l'entree standard avec ce reseau .bin")
