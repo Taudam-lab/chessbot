@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **07/12/2026**.
+État au **09/12/2026**.
 
 ## Résumé
 
@@ -19,6 +19,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v6-elagage` | 07/12/2026 (image `v16`, tag 20:47) | Reverse futility, futility et null move adaptatif dans la recherche ; part de la pendule selon l'avancement de la partie. +191 Elo en arène contre la `v15` | – | – |
 | `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
 | `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
+| `v8-net2` | 09/12/2026 (image `v21`) | Réseau NNUE `net2` (600 M positions jouées par le bot avec `net1`) à la place de `net1` ; même moteur, même livre. +357 Elo en arène contre `net1` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -52,6 +53,7 @@ ci-dessous a disparu le 23/11/2026.
 | 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
 | 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
 | 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
+| 09/12 | `v21` | Version `v8-net2` : réseau `net2.bin` au lieu de `net1.bin`, moteur, livre et réglages de la `v20`. Retour arrière : image `v20` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -315,6 +317,17 @@ on attend plutôt +30 à +50 Elo.
 Piste liée, non concluante seule : garder la table de transposition d'un coup à l'autre (branche
 `tt-persistante`), à égalité après 136 parties contre la `v16`. Avec le ponder, elle pourrait servir quand
 l'adversaire ne joue pas le coup attendu.
+
+## v8 — `v8-net2`
+
+Image `chessbot-lichess-bot:v21`. Seul le réseau change : `net2.bin` (même architecture 768 → 256×2 → 1 que
+`net1`), entraîné sur 600 405 675 positions de parties jouées par le moteur avec `net1` (19 h sur 28 vCPU),
+puis 4 époques sur un GPU L4 (`tools/gcp_train.sh`). Aucune position notée par Stockfish.
+
+Mesure sur GCP, même moteur des deux côtés, `net2` contre `net1`, 400 parties en 10+0.1, ouvertures du livre :
+**327 V / 55 N / 18 D, +357 Elo [+317 ; +405]**, aucune défaite au temps. Journal :
+`data/arena-20261209-214614.log`. Écart entre deux réseaux de la même lignée : sur Lichess, on attend nettement
+moins. Détails : `docs/decisions/2026-12-09-datagen-nnue-gen2.md` et `docs/decisions/2026-12-09-net2-gen2.md`.
 
 ## Livre d'ouvertures
 

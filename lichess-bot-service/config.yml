@@ -53,7 +53,7 @@ engine:
   # tools/train_nnue768.py), copie dans l'image par le Dockerfile. S'il ne se
   # charge pas, le moteur garde l'evaluation classique et le dit sur stderr.
   uci_options:
-    EvalFile: /lichess-bot/engines/net1.bin
+    EvalFile: /lichess-bot/engines/net2.bin
 
   silence_stderr: false
 
