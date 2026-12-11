@@ -1,8 +1,10 @@
 # Etape 1 : compilation du moteur C++ (engine/) en 64 bits.
 #
-# -march=x86-64-v2 : instructions POPCNT et SSE4.2, presentes sur toutes les
-# machines GCP actuelles, sans dependre du processeur de la machine de build
-# (-march=native pourrait produire une instruction inconnue de la VM).
+# -march=x86-64-v3 : AVX2, FMA, BMI2 en plus de POPCNT et SSE4.2. Le calcul du
+# reseau NNUE est vectorise par le compilateur, en 256 bits au lieu de 128.
+# Toutes les machines GCP actuelles (dont la t2d du bot, AMD Milan) l'ont ;
+# sans AVX2, le moteur s'arreterait des le lancement (instruction illegale).
+# Pas -march=native : il dependrait du processeur de la machine de build.
 # libstdc++ et libgcc sont liees en statique ; la glibc reste dynamique. On
 # compile sous bookworm alors que python:3.11-slim est en trixie : c'est le
 # bon sens, un programme lie a une glibc ancienne tourne sur une plus recente.
@@ -13,7 +15,7 @@ RUN apt-get update \
 COPY engine/ /engine/
 RUN make -C /engine clean \
     && make -C /engine build/taudambot build/perft \
-        CXXFLAGS="-O3 -std=c++14 -march=x86-64-v2 -Wall -Wextra" \
+        CXXFLAGS="-O3 -std=c++14 -march=x86-64-v3 -Wall -Wextra" \
         LDFLAGS="-static-libstdc++ -static-libgcc" \
     # Le build echoue si la generation des coups est fausse sur cette plateforme.
     && /engine/build/perft suite 4
