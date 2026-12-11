@@ -108,7 +108,7 @@ bool same_accumulator_tree(Position& pos, int depth, std::uint64_t& nodes) {
         const nnue::Accumulator& a = pos.accumulator();
         const nnue::Accumulator& b = fresh.accumulator();
         for (int c = 0; c < 2; ++c)
-            for (int i = 0; i < nnue::HIDDEN; ++i)
+            for (int i = 0; i < nnue::hidden(); ++i)
                 if (a.values[c][i] != b.values[c][i]) return false;
         return true;
     }
