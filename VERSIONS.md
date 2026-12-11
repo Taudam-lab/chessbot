@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **09/12/2026**.
+État au **11/12/2026**.
 
 ## Résumé
 
@@ -20,6 +20,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
 | `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
 | `v8-net2` | 09/12/2026 (image `v21`, tag 21:35 UTC) | Réseau NNUE `net2` (600 M positions jouées par le bot avec `net1`) à la place de `net1` ; même moteur, même livre. +357 Elo en arène contre `net1` | – | – |
+| `v9-net2-512` | 11/12/2026 (image `v22`, tag à venir) | Réseau NNUE `net2-512` (768 → 512×2 → 1, mêmes données que `net2`, 8 époques) ; le moteur lit les réseaux de 256 ou 512. +68 Elo en arène contre `net2` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -54,6 +55,7 @@ ci-dessous a disparu le 23/11/2026.
 | 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
 | 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
 | 09/12 | `v21` | Version `v8-net2` : réseau `net2.bin` au lieu de `net1.bin`, moteur, livre et réglages de la `v20`. Retour arrière : image `v20` |
+| 11/12 | `v22` | Version `v9-net2-512` : réseau `net2-512.bin` au lieu de `net2.bin` ; moteur de la `v21` plus la lecture des réseaux de 512. Retour arrière : image `v21` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
@@ -328,6 +330,17 @@ Mesure sur GCP, même moteur des deux côtés, `net2` contre `net1`, 400 parties
 **327 V / 55 N / 18 D, +357 Elo [+317 ; +405]**, aucune défaite au temps. Journal :
 `data/arena-20261209-214614.log`. Écart entre deux réseaux de la même lignée : sur Lichess, on attend nettement
 moins. Détails : `docs/decisions/2026-12-09-datagen-nnue-gen2.md` et `docs/decisions/2026-12-09-net2-gen2.md`.
+
+## v9 — `v9-net2-512`
+
+Image `chessbot-lichess-bot:v22`. Le réseau passe à une couche cachée de 512 (`net2-512.bin`, 768 → 512×2 → 1),
+entraîné sur les mêmes 600 405 675 positions que `net2`, 8 époques sur un GPU L4 (validation 0,00948 contre
+0,00976 pour `net2`). Le moteur lit désormais la taille cachée dans l'en-tête du réseau (256 ou 512) ; recherche,
+livre et réglages sont ceux de la `v21`. Chaque évaluation coûte plus cher (×0,62 en n/s au banc du portable).
+
+Mesure sur GCP, même moteur des deux côtés, `net2-512` contre `net2`, 400 parties en 10+0.1, ouvertures du
+livre : **158 V / 161 N / 81 D, 59,6 %, +68 Elo [+42 ; +95]**, aucune défaite au temps. Journal :
+`data/arena-20261211-191510.log`. Détails : `docs/decisions/2026-12-11-net2-512.md`.
 
 ## Livre d'ouvertures
 

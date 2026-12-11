@@ -1,8 +1,8 @@
-# Pénalité d'historique + gravity : +20 Elo, non significatif
+# Pénalité d'historique + gravity : +21 Elo sur 1 200 parties
 
 - **Date** : 09/12/2026 (match de 18:47 à 19:16 UTC)
 - **Type** : Résultat
-- **Statut** : Non concluante (tendance positive)
+- **Statut** : Retenue (sur la branche `ordre-coups`, pas déployée)
 - **Branche / commit** : `ordre-coups` @ `241b643` + modifications non commitées (worktree `H:/Documents/2026/projet/chessbot-ordre`)
 - **Version concernée** : aucune (référence : `v7-ponder` / image `v20`)
 
@@ -55,6 +55,18 @@ perdre une partie du gain de l'étape 1. Les deux intervalles se recouvrent, don
 peut venir du hasard. Proposition, pas encore décidée : construire l'historique de continuation (étape 3),
 qui contient déjà l'information du countermove, sur l'étape 1 seule. Journal :
 `data/arena_ordre_etape12_gcp.log`.
+
+## Suite (10/12/2026) : 800 parties de plus pour l'étape 1
+
+Même protocole (étape 1 seule, net1 des deux côtés, contre v20, GCP c2d-highcpu-16), de 20:39 à 21:37 UTC.
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| étape 1 vs v20, 2e match | 10+0.1 | 800 | 53,2 % (263 V / 325 N / 212 D) | +22 [+4 ; +41] |
+| **cumul des deux matchs GCP** | 10+0.1 | 1 200 | 53,1 % (388 V / 498 N / 314 D) | **+21,5 [+6 ; +37]** |
+
+0 défaite au temps, P(étape 1 plus forte) = 99,7 % sur le cumul. Le gain est maintenant significatif, mais
+petit. Il reste à vérifier avec net2 avant tout déploiement. Journal : `data/arena_ordre_etape1_gcp_bis.log`.
 
 ## Liens
 
