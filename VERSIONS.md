@@ -21,6 +21,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
 | `v8-net2` | 09/12/2026 (image `v21`, tag 21:35 UTC) | Réseau NNUE `net2` (600 M positions jouées par le bot avec `net1`) à la place de `net1` ; même moteur, même livre. +357 Elo en arène contre `net1` | – | – |
 | `v9-net2-512` | 11/12/2026 (image `v22`, tag 19:49 UTC) | Réseau NNUE `net2-512` (768 → 512×2 → 1, mêmes données que `net2`, 8 époques) ; le moteur lit les réseaux de 256 ou 512. +68 Elo en arène contre `net2` | – | – |
+| `v9-avx2` | 11/12/2026 (image `v23`, tag 21:13 UTC) | Même moteur et même réseau que la `v9-net2-512`, compilé en `x86-64-v3` (AVX2) au lieu de `x86-64-v2` : +12,8 % de n/s sur la VM du bot, recherche identique | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -56,6 +57,7 @@ ci-dessous a disparu le 23/11/2026.
 | 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
 | 09/12 | `v21` | Version `v8-net2` : réseau `net2.bin` au lieu de `net1.bin`, moteur, livre et réglages de la `v20`. Retour arrière : image `v20` |
 | 11/12 | `v22` | Version `v9-net2-512` : réseau `net2-512.bin` au lieu de `net2.bin` ; moteur de la `v21` plus la lecture des réseaux de 512. Retour arrière : image `v21` |
+| 11/12 | `v23` | Version `v9-avx2` : moteur compilé en `x86-64-v3` (AVX2), sinon identique à la `v22`. Retour arrière : image `v22` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 

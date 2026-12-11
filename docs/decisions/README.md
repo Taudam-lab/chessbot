@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 11/12/2026 | [Compilation AVX2](2026-12-11-compilation-avx2.md) | Décision + résultat | Retenue | Déployé (image v23) : moteur de production en x86-64-v3 au lieu de v2 : +12,8 % de n/s sur la t2d du bot, comportement identique |
 | 11/12/2026 | [Réseau NNUE 512 (net2-512)](2026-12-11-net2-512.md) | Décision + résultat | Retenue | Couche cachée 512, 8 époques sur GPU L4 : +68 Elo [+42 ; +95] contre net2, 400 parties en 10+0.1, même moteur |
 | 09/12/2026 | [net2 (gen 2) vs net1](2026-12-09-net2-gen2.md) | Résultat | Retenue | net2, 600 M positions, 4 époques sur GPU L4 : +357 Elo [+317 ; +405] contre net1, 400 parties en 10+0.1 |
 | 09/12/2026 | [Pénalité d'historique + gravity](2026-12-09-historique-malus-gravity.md) | Résultat | Retenue | Étape 1 de l'ordre des coups : +21,5 Elo [+6 ; +37] sur 1 200 parties contre v20 ; avec countermove : −10 [−36 ; +17] |
