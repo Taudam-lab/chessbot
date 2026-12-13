@@ -64,7 +64,7 @@ Historique Azure (jusqu'au 23/11/2026) :
 - Azure Container Apps, groupe de ressources `rg-chessbot`, région France Central, profil Consumption.
 - Conteneur `chessbot-lichess-bot`, un seul réplica en permanence (il doit rester connecté à Lichess).
 - Image construite en local et poussée sur `acrchessbot` (le build serveur `az acr build` est bloqué sur cet
-  abonnement). Procédure complète dans la section « Déploiement » du `README.md`.
+  abonnement).
 
 | Date | Révision / image | Ressources | Changement |
 |---|---|---|---|
