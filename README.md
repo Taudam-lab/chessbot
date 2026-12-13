@@ -42,6 +42,7 @@ Où trouver quoi :
 | v7 | réflexion sur le temps adverse | +69 [+42 ; +97] |
 | v8 | réseau `net2`, entraîné sur 600 M de positions | +357 [+317 ; +405] |
 | v9 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
+| v10 | constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
