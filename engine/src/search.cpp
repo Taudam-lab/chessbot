@@ -20,31 +20,34 @@ namespace chess {
 
 namespace {
 
+// Constantes des elagages et de la LMR : valeurs du reglage SPSA du 10-12/12/2026
+// (tools/spsa.py, 6000 paires en 10+0.1 avec net2), reglables en options UCI.
+
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 
 // Null move : reduction 3 + profondeur / 4 (mesure en arene : +52 Elo contre
 // une reduction fixe de 2 a partir de la profondeur 4).
-constexpr int NULL_MOVE_MIN_DEPTH = 3;
-constexpr int NULL_MOVE_BASE_REDUCTION = 3;
-constexpr int NULL_MOVE_DEPTH_DIVISOR = 4;
+int NULL_MOVE_MIN_DEPTH = 2;
+int NULL_MOVE_BASE_REDUCTION = 2;
+int NULL_MOVE_DEPTH_DIVISOR = 4;
 // Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
-constexpr int RFP_MAX_DEPTH = 6;
-constexpr int RFP_MARGIN = 80;
+int RFP_MAX_DEPTH = 6;
+int RFP_MARGIN = 71;
 // Futility des coups calmes jusqu'a la profondeur 3, marge 80 + 100 par
 // demi-coup (+63 Elo). Ensemble, les trois : +199 Elo (VERSIONS.md).
-constexpr int FUTILITY_MAX_DEPTH = 3;
-constexpr int FUTILITY_BASE = 80;
-constexpr int FUTILITY_MARGIN = 100;
-constexpr int LMR_MIN_MOVE = 3;
-constexpr int LMR_DEEP_MOVE = 6;
+int FUTILITY_MAX_DEPTH = 4;
+int FUTILITY_BASE = 70;
+int FUTILITY_MARGIN = 99;
+int LMR_MIN_MOVE = 4;
+int LMR_DEEP_MOVE = 9;
 
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
 constexpr int PROMOTION_SCORE = 90000;
 constexpr int KILLER_SCORES[2] = {80000, 79000};
 constexpr int HISTORY_CAP = 70000;  // sous les killers
-constexpr int DELTA_MARGIN = 200;
+int DELTA_MARGIN = 236;
 
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
@@ -552,6 +555,33 @@ std::vector<Move> Searcher::principal_variation(Move first, int max_length) {
     }
     for (auto it = pv.rbegin(); it != pv.rend(); ++it) pos_.unmake_move(*it);
     return pv;
+}
+
+const std::vector<TuneParam>& tune_params() {
+    static const std::vector<TuneParam> params = {
+        {"NULL_MOVE_MIN_DEPTH", &NULL_MOVE_MIN_DEPTH, 1, 8},
+        {"NULL_MOVE_BASE_REDUCTION", &NULL_MOVE_BASE_REDUCTION, 1, 6},
+        {"NULL_MOVE_DEPTH_DIVISOR", &NULL_MOVE_DEPTH_DIVISOR, 2, 12},
+        {"RFP_MAX_DEPTH", &RFP_MAX_DEPTH, 1, 12},
+        {"RFP_MARGIN", &RFP_MARGIN, 10, 300},
+        {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
+        {"FUTILITY_BASE", &FUTILITY_BASE, 0, 400},
+        {"FUTILITY_MARGIN", &FUTILITY_MARGIN, 10, 400},
+        {"LMR_MIN_MOVE", &LMR_MIN_MOVE, 1, 12},
+        {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
+        {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},
+    };
+    return params;
+}
+
+bool set_tune_param(const std::string& name, int value) {
+    for (const TuneParam& p : tune_params()) {
+        if (name == p.name) {
+            *p.value = std::min(std::max(value, p.min), p.max);
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace chess

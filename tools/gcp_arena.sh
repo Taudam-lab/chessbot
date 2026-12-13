@@ -38,6 +38,13 @@
 #   --ref REF        commit du moteur de reference `cpp` (defaut : HEAD)
 #   --max-run DUREE  duree de vie maximale de la VM (defaut : 6h)
 #   --keep           ne pas supprimer la VM a la fin (pour deboguer)
+#   --tool NOM       module lance a la place de tools.arena (ex. spsa : reglage
+#                    SPSA, tools/spsa.py) ; il recoit aussi --workers
+#   --bucket gs://B/P  la VM y depose aussi son journal toutes les 10 min
+#                    (P/<nom de la VM>/arena-<heure>.log) : il survit a la
+#                    suppression de la VM si le portable dort. Demande
+#                    --service-account, avec le droit d'ecrire dans B.
+#   --service-account SA  compte de service de la VM (sinon : aucun)
 #   --dry-run        preparer le paquet et afficher le script distant, sans creer de VM
 #   -y, --yes        ne pas demander de confirmation
 #
@@ -50,6 +57,9 @@ MACHINE=c2d-highcpu-16
 MAX_RUN=6h
 REF=HEAD
 KEEP=0
+TOOL=arena
+BUCKET=
+SERVICE_ACCOUNT=
 YES=0
 DRY_RUN=0
 POLL_SECONDS=120
@@ -63,6 +73,9 @@ while [[ $# -gt 0 ]]; do
     --ref) REF=$2; shift 2 ;;
     --max-run) MAX_RUN=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --tool) TOOL=$2; shift 2 ;;
+    --bucket) BUCKET=${2%/}; shift 2 ;;
+    --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -y|--yes) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -76,11 +89,13 @@ if [[ ${#ARENA_ARGS[@]} -eq 0 ]]; then
   exit 2
 fi
 
+[[ -z $BUCKET || ( $BUCKET == gs://* && -n $SERVICE_ACCOUNT ) ]] \
+  || { echo "--bucket : gs://BUCKET[/PREFIXE] attendu, avec --service-account" >&2; exit 2; }
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Commit introuvable : $REF" >&2; exit 2; }
 
-NAME=arena-$(date +%Y%m%d-%H%M%S)
+NAME=$TOOL-$(date +%Y%m%d-%H%M%S)
 LOG_LOCAL=data/$NAME.log
 WORK=$(mktemp -d)
 mkdir -p data
@@ -139,14 +154,33 @@ mkdir -p engine/build
 cp ../ref/engine/build/taudambot engine/build/taudambot
 WORKERS=\$(lscpu -p=Core,Socket | grep -v '^#' | sort -u | wc -l)
 echo "Moteurs compiles, \$WORKERS parties en parallele"
-venv/bin/python -u -m tools.arena --workers "\$WORKERS"$QUOTED_ARGS > ~/arena.log 2>&1 && status=0 || status=\$?
+BUCKET_PATH=${BUCKET#gs://}
+# Copie du journal dans GCS par l'API JSON, avec le jeton du compte de service
+# de la VM. Un nom par copie : le droit objectCreator ne permet pas d'ecraser.
+upload_log() {
+  [[ -n \$BUCKET_PATH && -f ~/arena.log ]] || return 0
+  local token bucket=\${BUCKET_PATH%%/*} prefix=\${BUCKET_PATH#*/}
+  [[ \$prefix == "\$BUCKET_PATH" ]] && prefix=
+  token=\$(curl -sf -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token \
+    | sed -E 's/.*"access_token":"([^"]+)".*/\1/') || return 0
+  curl -sf --retry 3 -X POST --data-binary @\$HOME/arena.log -H "Authorization: Bearer \$token" \
+    -H 'Content-Type: text/plain' \
+    "https://storage.googleapis.com/upload/storage/v1/b/\$bucket/o?uploadType=media&name=\${prefix:+\$prefix/}$NAME/arena-\$(date +%Y%m%d-%H%M%S).log" > /dev/null || true
+}
+if [[ -n \$BUCKET_PATH ]]; then
+  ( while sleep 600; do upload_log; done ) &
+fi
+venv/bin/python -u -m tools.$TOOL --workers "\$WORKERS"$QUOTED_ARGS > ~/arena.log 2>&1 && status=0 || status=\$?
+upload_log
 echo \$status > ~/arena.exit
 EOF
 
 echo "VM Spot $NAME : $MACHINE, zone $ZONE, projet $PROJECT, supprimee au plus tard apres $MAX_RUN"
 echo "Moteur cpp = engine/ au commit $(git rev-parse --short "$REF") ; cpp-dev = engine/ de l'arbre de travail"
 echo "Paquet : $(tr -cd '\0' < "$WORK/files" | wc -c) fichiers, $(du -h "$WORK/src.tgz" | cut -f1)${EXTRA[*]:+ (en plus : ${EXTRA[*]})}"
-echo "Arene :$QUOTED_ARGS"
+echo "tools.$TOOL :$QUOTED_ARGS"
+[[ -n $BUCKET ]] && echo "Journal copie toutes les 10 min dans $BUCKET/$NAME/"
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "--- script distant (run.sh) ---"
   cat "$WORK/run.sh"
@@ -177,10 +211,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+if [[ -n $SERVICE_ACCOUNT ]]; then
+  ACCOUNT_FLAGS=(--service-account="$SERVICE_ACCOUNT" --scopes=storage-rw)
+else
+  ACCOUNT_FLAGS=(--no-service-account --no-scopes)
+fi
 gc compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" \
   --provisioning-model=SPOT --instance-termination-action=DELETE --max-run-duration="$MAX_RUN" \
   --image-family=debian-12 --image-project=debian-cloud --boot-disk-size=10GB \
-  --no-service-account --no-scopes --labels=purpose=arena >/dev/null
+  "${ACCOUNT_FLAGS[@]}" --labels=purpose=arena >/dev/null
 CREATED=1
 echo "VM creee, attente de SSH..."
 for attempt in $(seq 1 20); do
@@ -204,7 +243,7 @@ while true; do
   fi
   # Une seule ligne "statut|parties|derniere ligne d'installation" : sous Windows,
   # les fins de ligne renvoyees par SSH ne sont pas fiables.
-  state=$(vm_ssh 'n=$(grep -c "^Partie" arena.log 2>/dev/null); echo "$(cat arena.exit 2>/dev/null || echo running)|${n:-0}|$(tail -1 setup.log 2>/dev/null | tr -d "|")"' 2>/dev/null \
+  state=$(vm_ssh 'n=$(grep -cE "^(Partie|Paire)" arena.log 2>/dev/null); echo "$(cat arena.exit 2>/dev/null || echo running)|${n:-0}|$(tail -1 setup.log 2>/dev/null | tr -d "|")"' 2>/dev/null \
     | tr -d '\r\n' || true)
   fetch_log
   [[ -n $state ]] || state="ssh ?|?|"

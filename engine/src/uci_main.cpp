@@ -151,6 +151,9 @@ public:
                 // Annonce pour les interfaces : la reflexion sur le temps
                 // adverse se decide par `go ponder`, l'option ne change rien.
                 send("option name Ponder type check default false");
+                for (const TuneParam& p : tune_params())
+                    send(std::string("option name ") + p.name + " type spin default " + std::to_string(*p.value) +
+                         " min " + std::to_string(p.min) + " max " + std::to_string(p.max));
                 send("uciok");
             } else if (cmd == "isready") {
                 send("readyok");
@@ -200,6 +203,8 @@ private:
         if (name == "Hash" && !value.empty()) {
             int mb = std::atoi(value.c_str());
             if (mb >= 1 && mb <= 1024) searcher_.reset(new Searcher(mb));
+        } else if (!value.empty() && set_tune_param(name, std::atoi(value.c_str()))) {
+            return;
         } else if (name == "EvalFile") {
             // Reseau NNUE ; vide (ou <empty>) : evaluation classique.
             if (value.empty() || value == "<empty>") {
