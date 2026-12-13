@@ -1,52 +1,90 @@
 # ChessBot
 
-Un moteur d'échecs écrit en Python, fait pour jouer sur Lichess :
+**Taudambot**, un moteur d'échecs fait pour jouer sur Lichess, et les outils qui servent à le faire progresser :
 
-- **sur Lichess** : le moteur, exposé en UCI et branché sur [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) ;
-- **en laboratoire** : des outils pour mesurer sa force (arène bot contre bot, suivi des parties Lichess par version) et pour entraîner une évaluation apprise (prototype NNUE).
+- **le moteur** (`engine/`) : écrit en C++, sans dépendance, il parle UCI et évalue les positions avec un petit réseau de neurones (NNUE) entraîné sur ses propres parties ;
+- **le bot Lichess** (`lichess-bot-service/`) : le moteur, son réseau et son livre d'ouvertures, empaquetés avec [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) dans une image Docker qui tourne sur GCP ;
+- **le laboratoire** (`tools/`) : arène bot contre bot, génération de données, entraînement du réseau, suivi des résultats sur Lichess ;
+- **le moteur Python d'origine** (`app/`) : remplacé en production par le C++ depuis la v4, il reste la référence et l'adversaire de contrôle dans l'arène.
 
-Le moteur repose sur [`python-chess`](https://python-chess.readthedocs.io/) pour les règles ; toute la recherche et l'évaluation sont écrites ici.
+Où trouver quoi :
+
+| Document | Contenu |
+|---|---|
+| [`engine/README.md`](engine/README.md) | compiler, vérifier et utiliser le moteur C++ |
+| [`VERSIONS.md`](VERSIONS.md) | versions déployées, images, mesures de chacune |
+| [`docs/decisions/`](docs/decisions/README.md) | une fiche par décision ou résultat, échecs compris |
 
 ## Le moteur
 
-**Recherche** (`app/bots/minimax.py`) : negamax avec élagage alpha-bêta, à temps borné.
+**Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un seul cœur.
 
-- approfondissement itératif (un coup jouable à tout instant) ;
-- table de transposition ;
-- tri des coups : coup de la table, captures (MVV-LVA), killers, heuristique d'historique ;
-- recherche de quiescence, avec delta pruning ;
-- null move pruning et Late Move Reductions.
+- approfondissement itératif (un coup jouable à tout instant) et recherche à fenêtre nulle (PVS) ;
+- table de transposition (16 Mo par défaut, vidée à chaque coup) ;
+- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, heuristique d'historique ;
+- élagages : reverse futility, futility, null move adaptatif, Late Move Reductions ;
+- extension d'échec, quiescence avec delta pruning ;
+- réflexion sur le temps adverse (ponder).
 
-**Évaluation** (`app/bots/evaluation.py`) : valeur matérielle + tables pièce/case (« Simplified Evaluation Function »), avec interpolation milieu de partie / finale selon le matériel restant, un terme de sécurité du roi (abri de pions, colonnes ouvertes) et un terme de structure de pions (pions passés avec bonus par rangée et, en finale, selon la distance des rois ; pions doublés et isolés, mis en cache par structure de pions). Le score est toujours du point de vue du camp au trait.
+**Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 1` (SCReLU), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
 
-L'évaluation est isolée de la recherche : `MinimaxBot.evaluate_fn` est injectable, ce qui permet de comparer une autre évaluation (par exemple un réseau appris) sans dupliquer l'alpha-bêta.
+**Gestion du temps** : chaque coup dépense une part de la pendule qui grandit au fil de la partie (1/45 au début, 1/25 à partir du coup 40), plus 80 % de l'incrément. La recherche s'allonge si le meilleur coup change ou si le score chute, et se raccourcit s'il est stable.
 
-**Bots** (registre dans `app/bots/__init__.py`, utilisé par l'arène) :
+### Version en production
 
-| Nom | Description |
-|---|---|
-| `random` | coups aléatoires |
-| `easy` | profondeur 2, sans quiescence (gaffe comme un débutant) |
-| `normal` (défaut) | budget de 0,6 s par coup |
-| `hard` | budget de 1,5 s par coup |
-| `lichess` | le moteur déployé (`app/uci.py` le prend dans le registre) : plafond de 120 s, c'est la pendule qui limite, donc à utiliser avec `--tc` dans l'arène |
+`v9-avx2` (image `v23`, depuis le 11/12/2026) : réseau `net2-512`, moteur compilé en AVX2. Les étapes marquantes, mesurées en arène contre la version précédente :
 
-Chaque bot adapte son temps de réflexion au temps restant sur la pendule (`clock_fraction` : une fraction du temps restant par coup), pour ne pas tomber au drapeau.
+| Version | Changement | Elo en arène (95 %) |
+|---|---|---|
+| v4 | moteur réécrit en C++, environ 30 fois plus rapide | au moins +400 (40 parties) |
+| v5 | évaluation par réseau NNUE (`net1`) | +305 [+252 ; +372] |
+| v6 | élagages et gestion du temps | +191 [+150 ; +238] |
+| v7 | réflexion sur le temps adverse | +69 [+42 ; +97] |
+| v8 | réseau `net2`, entraîné sur 600 M de positions | +357 [+317 ; +405] |
+| v9 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
+
+Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
 ## Lancer en local
+
+Dépendances Python (3.11) :
 
 ```bash
 python -m venv venv
 source venv/bin/activate        # Windows : venv\Scripts\activate
 pip install -r requirements.txt
-python -m tools.arena --bot-a random --bot-b normal --games 10
+python -m tools.arena --bot-a random --bot-b normal --games 10    # bots Python, rien à compiler
 ```
+
+Moteur C++ (g++ et make ; sous Windows, MinGW et `mingw32-make`) :
+
+```bash
+cd engine && make && cd ..
+python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net2-512.bin --bot-b hard --games 10
+```
+
+`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net2-512.bin`.
+
+### Les bots de l'arène
+
+Registre dans `app/bots/__init__.py` :
+
+| Nom | Description |
+|---|---|
+| `random` | coups aléatoires |
+| `easy` | moteur Python, profondeur 2, sans quiescence (gaffe comme un débutant) |
+| `normal` (défaut) | moteur Python, 0,6 s par coup |
+| `hard` | moteur Python, 1,5 s par coup |
+| `lichess` | moteur Python tel qu'il était déployé jusqu'à la v3 : c'est la pendule qui limite, à utiliser avec `--tc` |
+| `cpp` | moteur C++ de `engine/build` |
+| `cpp-dev` | moteur C++ de `engine/build-dev` (`make BUILD=build-dev`), la version en cours de test |
+| `cpp-dev-ponder` | le même, qui réfléchit sur le temps adverse |
+
+Les bots `cpp*` n'ont pas de réseau par défaut : le donner avec `--eval-a` / `--eval-b`.
 
 ## Jouer sur Lichess
 
-`app/uci.py` est un pont UCI : il lit les commandes sur stdin, appelle `MinimaxBot` directement (sans HTTP) et répond sur stdout. `lichess-bot-service/` l'empaquette avec une version épinglée de lichess-bot.
-
-Pendant la recherche, le moteur envoie une ligne `info` UCI par profondeur terminée (profondeur, score, nœuds, nœuds/s, variante principale). Après chaque coup, il écrit sur stderr une ligne préfixée `[chessbot]` : pendule, budget, temps réellement passé, profondeur, nœuds/s, attente de l'arrêt de la chauffe. Un drapeau `DEPASSEMENT` apparaît quand la recherche dépasse son budget de plus de 50 ms.
+lichess-bot lance `taudambot` et lui transmet les parties. L'image (`lichess-bot-service/Dockerfile`) compile le moteur en `x86-64-v3` (un processeur avec AVX2 est nécessaire), vérifie la génération des coups par perft, et installe une version épinglée de lichess-bot.
 
 ```bash
 # .env à la racine (ignoré par git) :
@@ -54,86 +92,156 @@ Pendant la recherche, le moteur envoie une ligne `info` UCI par profondeur termi
 docker compose up --build lichess-bot
 ```
 
-La configuration (défis acceptés, cadences, etc.) est dans `lichess-bot-service/config.yml`. L'historique des versions déployées et leurs résultats sont dans [`VERSIONS.md`](VERSIONS.md).
+Tout se règle dans `lichess-bot-service/config.yml` : défis acceptés, cadences, matchmaking, livre, réseau, ponder. Aujourd'hui, le bot ne joue que des parties classées, une à la fois, et lance lui-même un défi après une minute d'inactivité.
 
-**Suivi par version.** Lichess ne connaît pas la notion de version du moteur ; `tools/lichess_stats.py` garde donc son propre repère dans `tools/lichess_versions.json` :
+**Livre d'ouvertures** : `lichess-bot-service/book.bin`, au format Polyglot, est lu par lichess-bot et non par le moteur. Il est construit par `build_book` à partir de la [Lichess Elite Database](https://database.nikonoel.fr/), puis retouché par `book_prefer` (1...e5 en réponse à 1.e4), à relancer après chaque reconstruction.
 
-```bash
-python -m tools.lichess_stats tag v2-ma-version        # à chaque déploiement d'une nouvelle version
-python -m tools.lichess_stats stats <compte_bot>       # score par version
-```
+**Journaux** : le moteur envoie une ligne `info` par profondeur terminée et, après chaque coup, une ligne sur stderr (pendule, budget, temps passé, profondeur, nœuds/s, score).
 
-## Outils de développement
-
-Tous se lancent depuis la racine du projet avec `python -m tools.<nom>`.
-
-| Outil | Rôle |
-|---|---|
-| `arena` | fait jouer deux bots du registre l'un contre l'autre et affiche le score, l'écart Elo avec sa marge à 95 % et la probabilité que A soit plus fort (`--bot-a random --bot-b normal --games 10`). Options : `--tc 60+1` (pendule par camp, défaites au temps comprises), `--openings` (paires de parties partant des lignes écrites à la main de `build_book`, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/--eval-b data/tuned_<mode>.json` (remplace l'évaluation du bot par une évaluation réglée, recherche inchangée) |
-| `lichess_stats` | performances réelles sur Lichess, par version du moteur |
-| `prepare_eval_dataset` | extrait un échantillon du dump Lichess d'évaluations Stockfish |
-| `train_baseline_eval` | baselines de comparaison : moyenne, régression sur le matériel, `evaluate()` actuel |
-| `selfplay` | fait jouer le bot contre lui-même (ligne d'ouverture écrite à la main de `build_book` + coups aléatoires, arbitrage des parties jouées d'avance) et enregistre chaque position avec le résultat final, pour `tune_eval` (`--games 6000 --time-budget 0.05 --out data/selfplay.jsonl`) |
-| `tune_eval` | Texel tuning : règle les constantes de `evaluation.py` sur les positions calmes d'un fichier, soit contre l'évaluation Stockfish (`cp`, dump Lichess), soit contre le résultat des parties (`result`, fichier de `selfplay`). `--mode shared` garde la structure actuelle, `--mode tapered` sépare milieu de partie et finale pour toutes les pièces, `--symmetric` impose des tables symétriques gauche-droite. Écrit `data/tuned_<mode>[_wdl][_sym].json` et `.py.txt` ; ne modifie pas `evaluation.py`. Pour tester le résultat : `arena --bot-a normal --eval-a data/tuned_shared_wdl_sym.json --bot-b normal --openings`. Contre Stockfish, le résultat perdait 63 à 100 Elo en match |
-| `train_nnue768` | entraîne le NNUE du moteur C++ (768 → 256×2 → 1, SCReLU) sur les parties de `datagen`, et l'exporte au format du moteur (`--data "data/datagen/*/*.zst" --out data/nnue/net1` → `net1.bin`) ; `--check net1.bin` évalue des FEN avec le réseau quantifié, pour comparer au moteur (`engine/build/tool nnue-eval`) |
-| `gcp_datagen.sh` | fait tourner `engine/build/datagen` (le moteur contre lui-même, à nombre de nœuds fixe) sur une VM Spot GCP éphémère, un processus par vCPU, et rapatrie les données par tranches compressées dans `data/datagen/<vm>/` (`bash tools/gcp_datagen.sh --hours 4`) |
-| `train_nnue` | entraîne l'ancien prototype NNUE (HalfKP 128×2-32-32, PyTorch, évalué en Python) |
-| `arena_nnue` | fait jouer le NNUE contre un bot du registre, à temps égal ou à profondeur fixe (`--depth`) |
-| `diagnose_nnue_speed` | mesure nœuds et profondeur atteints par `evaluate()` et par le NNUE au même budget |
-| `bench_nps` | mesure nœuds/s et profondeur atteinte sur 3 positions (comparer CPython/PyPy ou des tailles de conteneur) |
-| `build_book` | génère `lichess-bot-service/book.bin`, le livre d'ouvertures Polyglot (lu par lichess-bot, pas par notre moteur), à partir de parties de la [Lichess Elite Database](https://database.nikonoel.fr/) (`--pgn data/elite/*.pgn`, options `--min-games`, `--min-share`, `--max-score-drop`, `--max-plies`) ; sans `--pgn`, à partir des lignes écrites à la main qui servent d'ouvertures à `arena` et `selfplay` |
-| `gcp_arena.sh` | joue un match `arena` sur une VM Spot GCP éphémère (c2d-highcpu-16 : 8 cœurs, ~0,10 $/h), supprimée à la fin : `cpp` = moteur au commit `--ref` (HEAD), `cpp-dev` = moteur de l'arbre de travail (`bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp --tc 60+1 --openings --games 400`, journal dans `data/`) |
-
-Ces outils ont des dépendances absentes de `requirements.txt`, car le bot déployé n'en a pas besoin : `scikit-learn` (et donc `numpy`, `scipy`), `torch`, `zstandard` et `azure-storage-blob` selon l'outil.
-
-### Données d'entraînement
-
-Le dump complet des évaluations Lichess (~22 Go compressés, une position analysée par Stockfish par ligne) est stocké sur Azure Blob Storage et n'est jamais téléchargé en entier : `prepare_eval_dataset` le lit en streaming et s'arrête après N positions.
+**Suivi par version** : Lichess ne connaît pas la version du moteur ; `lichess_stats` garde donc la date de chaque déploiement dans `tools/lichess_versions.json`.
 
 ```bash
-export AZURE_STORAGE_KEY=<clé du compte de stockage>    # jamais en argument de commande
-python tools/prepare_eval_dataset.py --count 300000 --out data/eval_sample.jsonl
+python -m tools.lichess_stats tag v10-ma-version       # à chaque déploiement
+python -m tools.lichess_stats stats Taudambot          # score par version
 ```
-
-Le dossier `data/` est ignoré par git.
-
-### Où en est le NNUE
-
-Le premier prototype (HalfKP, évalué en PyTorch, entraîné sur les évaluations Stockfish du dump Lichess) perdait même à profondeur égale : il n'avait pas appris la valeur du matériel (voir `VERSIONS.md`).
-
-Deuxième essai, dans le moteur C++ :
-
-1. **Données** : `engine/build/datagen` fait jouer le moteur contre lui-même à nombre de nœuds fixe et enregistre chaque position calme avec le score de la recherche et le résultat final (`tools/gcp_datagen.sh` pour le faire sur GCP).
-2. **Réseau** : 768 entrées (pièce × case, sans dépendance à la case du roi), 256 neurones par perspective, SCReLU ; entraîné par `tools/train_nnue768.py` sur un mélange du score et du résultat.
-3. **Moteur** : `engine/src/nnue.*`, accumulateur tenu à jour à chaque pose ou retrait de pièce, évaluation en entiers ; activé par l'option UCI `EvalFile`. Sans réseau chargé, le moteur garde l'évaluation classique.
-4. **Mesure** : arène `--bot-a cpp-dev --eval-a data/nnue/net1.bin --bot-b cpp`, puis éventuellement une deuxième génération de données jouée avec le réseau (`datagen --net`).
 
 ## Déploiement
 
-Le bot Lichess tourne sur Azure Container Apps (image construite en local, poussée sur Azure Container Registry) :
+Le bot tourne sur une VM Compute Engine (`chessbot-lichess-bot`, t2d-standard-1, europe-west1-b, projet `taudambot-chess`). Au démarrage, `lichess-bot-service/gcp/startup.sh` lit le jeton Lichess dans Secret Manager et lance l'image indiquée par la métadonnée `chessbot-image`.
 
 ```bash
-docker build --no-cache -f lichess-bot-service/Dockerfile -t <registre>.azurecr.io/chessbot-lichess-bot:vN .
-az acr login --name <registre>
-docker push <registre>.azurecr.io/chessbot-lichess-bot:vN
-az containerapp update -n <app> -g <groupe-de-ressources> --image <registre>.azurecr.io/chessbot-lichess-bot:vN
+REPO=europe-west1-docker.pkg.dev/taudambot-chess/chessbot/chessbot-lichess-bot
+
+# 1. Choisir le numéro suivant : réutiliser un tag existant l'écraserait sans prévenir.
+gcloud artifacts docker images list $REPO --include-tags
+
+# 2. Construire l'image avec Cloud Build (envoie l'arbre de travail, modifications non commitées comprises).
+gcloud builds submit . --project taudambot-chess --region europe-west1 \
+  --config lichess-bot-service/gcp/cloudbuild.yaml --substitutions _TAG=vN
+
+# 3. Vérifier qu'aucune partie n'est en cours : le redémarrage la couperait.
+curl -s "https://lichess.org/api/users/status?ids=Taudambot&withGameIds=true"
+
+# 4. Changer d'image.
+gcloud compute instances add-metadata chessbot-lichess-bot --project taudambot-chess \
+  --zone europe-west1-b --metadata chessbot-image=$REPO:vN
+gcloud compute ssh chessbot-lichess-bot --project taudambot-chess --zone europe-west1-b \
+  --command "sudo google_metadata_script_runner startup"
+
+# 5. Marquer la version, puis compléter VERSIONS.md.
+python -m tools.lichess_stats tag <version>
 ```
 
-Incrémenter `N` à chaque déploiement, puis `python -m tools.lichess_stats tag <version>`. Le conteneur reste en permanence à 1 réplica pour garder la connexion à Lichess ; le mettre à jour redémarre le bot, à faire entre deux parties.
+Pour revenir en arrière, refaire les étapes 3 à 5 avec l'image précédente.
+
+## Améliorer le moteur
+
+### Mesurer un changement
+
+Un changement de la recherche ou du réseau se juge en arène, à temps égal, avec assez de parties pour que la marge d'erreur ait un sens (400 en général) :
+
+```bash
+# cpp = engine/ au dernier commit, cpp-dev = engine/ de l'arbre de travail, même réseau des deux côtés
+bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp \
+  --eval-a lichess-bot-service/net2-512.bin --eval-b lichess-bot-service/net2-512.bin \
+  --tc 10+0.1 --openings --games 400
+```
+
+Le script crée une VM Spot, joue le match, rapatrie le journal dans `data/` et supprime la VM. Le résultat, bon ou mauvais, donne une fiche dans `docs/decisions/`.
+
+### Entraîner un réseau
+
+Les réseaux en production n'ont vu que des parties du moteur contre lui-même, sans aucune évaluation de Stockfish.
+
+1. **Données** : `engine/build/datagen` joue à nombre de nœuds fixe et garde les positions calmes, avec le score de la recherche et le résultat de la partie. `gcp_datagen.sh` le fait tourner sur GCP ; l'option `--net` de `datagen` fait jouer un réseau existant (génération suivante).
+2. **Entraînement** : `train_nnue768` apprend un mélange du score et du résultat ; `gcp_train.sh` le lance sur une VM avec GPU.
+3. **Vérification** : `train_nnue768 --check` et `engine/build/tool nnue-eval` doivent donner les mêmes évaluations.
+4. **Mesure** : arène entre le nouveau réseau et l'ancien, avec le même moteur des deux côtés.
+
+```bash
+bash tools/gcp_train.sh --name net3 -- --hidden 512 --epochs 8 --shuffle-files 32
+```
+
+| Réseau | Couche cachée | Données | Époques |
+|---|---|---|---|
+| `net1` | 256 | 48,9 M de positions, jouées avec l'évaluation classique | 6 |
+| `net2` | 256 | 600 M de positions, jouées avec `net1` | 4 |
+| `net2-512` (en production) | 512 | les mêmes que `net2` | 8 |
+
+## Outils
+
+Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les scripts `.sh` avec `bash tools/<nom>.sh` (Git Bash sous Windows). L'en-tête de chaque fichier détaille ses options.
+
+**Matchs et suivi**
+
+| Outil | Rôle |
+|---|---|
+| `arena` | match entre deux bots du registre : score, écart Elo avec sa marge à 95 %, probabilité que A soit plus fort. `--tc 60+1` (pendule), `--openings` (ouvertures variées, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/-b` (réseau `.bin` pour un bot `cpp*`, constantes réglées `.json` pour un bot Python), `--book-a/-b` (livre Polyglot) |
+| `gcp_arena.sh` | le même match sur une VM Spot GCP éphémère (8 cœurs, environ 0,10 $/h) |
+| `lichess_stats` | résultats réels sur Lichess, par version |
+| `scaling` | Elo gagné à chaque doublement du nombre de nœuds (moteur Python) |
+| `bench_nps` | nœuds/s et profondeur du moteur Python (pour le C++ : `engine/build/tool bench`) |
+
+**Réseau NNUE**
+
+| Outil | Rôle |
+|---|---|
+| `gcp_datagen.sh` | génère des données sur une VM Spot, un processus par vCPU, déposées en local ou dans un bucket GCS |
+| `datagen_openings` | extrait de parties réelles des positions de départ pour `datagen --openings` |
+| `train_nnue768` | entraîne le réseau (PyTorch) et l'exporte au format du moteur |
+| `gcp_train.sh` | le même entraînement sur une VM Spot avec GPU L4, données lues dans GCS |
+
+**Livre d'ouvertures**
+
+| Outil | Rôle |
+|---|---|
+| `build_book` | construit `book.bin` à partir de parties PGN (`--pgn data/elite/*.pgn`) |
+| `book_prefer` | impose un coup dans une position du livre (`--moves "e4" --play e5`) |
+
+**Vérifications**
+
+| Outil | Rôle |
+|---|---|
+| `check_perft` | génération des coups du C++ comparée à python-chess |
+| `check_engine` | évaluation classique et recherche du C++ comparées à la version Python |
+| `check_uci` | protocole UCI, pendule et parties complètes du moteur C++ |
+| `check_evaluate`, `check_captures` | évaluation et générateur de captures du moteur Python |
+
+**Évaluation classique** (celle du moteur Python, et du C++ sans réseau)
+
+| Outil | Rôle |
+|---|---|
+| `tune_eval` | Texel tuning des constantes, sur des évaluations Stockfish ou sur le résultat de parties |
+| `tune_moves` | réglage sur le classement des coups, en plus du score |
+| `selfplay` | parties du moteur Python contre lui-même, données pour `tune_eval` |
+| `prepare_move_dataset` | données pour `tune_moves`, lues en streaming sur database.lichess.org |
+| `prepare_eval_dataset` | échantillon du dump d'évaluations Lichess, lu sur Azure Blob Storage ; l'abonnement Azure a disparu le 23/11/2026, le script est donc sans doute inutilisable tel quel |
+| `train_baseline_eval` | erreurs de référence : moyenne, matériel seul, `evaluate()` |
+| `export_eval_params` | recopie les constantes de `evaluation.py` dans `engine/src/eval_params.h` |
+
+**Premier prototype NNUE**, abandonné (HalfKP, évalué en Python, voir `VERSIONS.md`) : `train_nnue`, `train_nnue_curves`, `plot_nnue_curves`, `arena_nnue`, `diagnose_nnue_speed`.
+
+`requirements.txt` ne contient que `python-chess`. Selon l'outil, il faut aussi `numpy`, `scipy`, `scikit-learn`, `torch`, `zstandard`, `matplotlib` ou `azure-storage-blob`. Les données, les réseaux d'essai et les journaux vont dans `data/`, ignoré par git.
 
 ## Structure
 
 ```
+engine/               moteur C++ (production)
+lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net2-512.bin
+  gcp/                construction (Cloud Build) et démarrage de la VM
 app/
-  uci.py             pont UCI pour lichess-bot
+  uci.py              pont UCI du moteur Python
   bots/
-    base.py          interface Bot
-    minimax.py       recherche alpha-bêta
-    evaluation.py    évaluation statique
-    nnue_eval.py     évaluation par réseau HalfKP (prototype, dépend de torch)
-    tuned_eval.py    évaluation construite depuis des constantes réglées (arène seulement)
+    __init__.py       registre des bots
+    base.py           interface Bot
+    minimax.py        recherche alpha-bêta (Python)
+    evaluation.py     évaluation classique
+    tuned_eval.py     évaluation construite depuis des constantes réglées (arène)
+    uci_engine.py     pilote un moteur UCI externe (bots cpp*)
+    nnue_eval.py      réseau HalfKP du premier prototype (torch)
     random_bot.py
-lichess-bot-service/ Dockerfile + config de lichess-bot + book.bin (livre d'ouvertures)
-tools/               arène, suivi Lichess, entraînement (voir ci-dessus)
-.claude/agents/      sous-agents de dev (coder, verifier, cleaner)
+tools/                arène, entraînement, vérifications (voir ci-dessus)
+docs/decisions/       journal des décisions et des résultats
+VERSIONS.md           historique des versions déployées
+.claude/              sous-agents et skills de développement
 ```

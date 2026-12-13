@@ -1,9 +1,9 @@
 // Evaluation par reseau NNUE, entraine par tools/train_nnue768.py.
 //
-// Architecture « 768 -> 256x2 -> 1 » avec SCReLU :
+// Architecture « 768 -> Hx2 -> 1 » avec SCReLU, H = 256 ou 512 (lu dans le fichier) :
 //   - 768 entrees par perspective : (couleur relative, type de piece, case),
 //     le plateau etant retourne verticalement pour la perspective des Noirs ;
-//   - une couche de 256 neurones (l'accumulateur), aux poids partages entre
+//   - une couche de H neurones (l'accumulateur), aux poids partages entre
 //     les deux perspectives ; Position note les pieces qui changent a chaque
 //     coup et ne met l'accumulateur a jour qu'au moment d'evaluer ;
 //   - sortie : accumulateur du camp au trait puis celui de l'adversaire,
@@ -26,15 +26,21 @@ namespace chess {
 namespace nnue {
 
 constexpr int INPUTS = 768;
-constexpr int HIDDEN = 256;
+// Taille de la couche cachee : lue dans le fichier du reseau, 256 ou 512
+// (`hidden()`). Les accumulateurs sont dimensionnes pour la plus grande.
+constexpr int MAX_HIDDEN = 512;
 constexpr int QA = 255;
 constexpr int QB = 64;
 constexpr int SCALE = 400;
 
 // Un accumulateur par perspective (indice = couleur).
 struct Accumulator {
-    std::int16_t values[2][HIDDEN];
+    std::int16_t values[2][MAX_HIDDEN];
 };
+
+// Neurones caches du reseau charge (0 sans reseau). Seules les `hidden()`
+// premieres valeurs d'un accumulateur servent.
+int hidden();
 
 // Charge un reseau exporte par tools/train_nnue768.py. En cas d'echec, renvoie
 // faux, explique pourquoi dans `error` et laisse le reseau precedent en place.

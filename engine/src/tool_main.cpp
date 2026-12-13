@@ -5,9 +5,10 @@
 //   tool eval                       score d'evaluate() (camp au trait)
 //   tool captures                   verifie generate_captures contre la
 //                                   generation complete filtree : OK / ECART
-//   tool search <prof> [ms] [graine]
+//   tool search <prof> [ms] [graine] [reseau]
 //                                   meilleur coup, score, profondeur, noeuds,
-//                                   temps (ms) ; ms = 0 : pas de limite de temps
+//                                   temps (ms) ; ms = 0 : pas de limite de temps ;
+//                                   avec un reseau, evaluation NNUE
 //   tool bench [ms] [reseau]        vitesse de recherche sur quelques positions
 //   tool nnue-eval <reseau>         score du reseau NNUE (camp au trait)
 //   tool nnue-check <reseau>        sur chaque position, compare aux feuilles
@@ -108,7 +109,7 @@ bool same_accumulator_tree(Position& pos, int depth, std::uint64_t& nodes) {
         const nnue::Accumulator& a = pos.accumulator();
         const nnue::Accumulator& b = fresh.accumulator();
         for (int c = 0; c < 2; ++c)
-            for (int i = 0; i < nnue::HIDDEN; ++i)
+            for (int i = 0; i < nnue::hidden(); ++i)
                 if (a.values[c][i] != b.values[c][i]) return false;
         return true;
     }
@@ -165,7 +166,7 @@ int run_bench(double ms) {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage : tool eval | captures | search <prof> [ms] [graine] | bench [ms] [reseau]\n"
+                 "usage : tool eval | captures | search <prof> [ms] [graine] [reseau] | bench [ms] [reseau]\n"
                  "             | nnue-eval <reseau> | nnue-check <reseau>\n");
     return 2;
 }
@@ -179,9 +180,11 @@ int main(int argc, char** argv) {
     std::string command = argv[1];
     if (command == "eval") return run_eval();
     if (command == "captures") return run_captures();
-    if (command == "search" && argc >= 3)
+    if (command == "search" && argc >= 3) {
+        if (argc > 5 && !load_network(argv[5])) return 1;
         return run_search(std::atoi(argv[2]), argc > 3 ? std::atof(argv[3]) : 0,
                           argc > 4 ? std::strtoull(argv[4], nullptr, 10) : 1);
+    }
     if (command == "bench") {
         if (argc > 3 && !load_network(argv[3])) return 1;
         return run_bench(argc > 2 ? std::atof(argv[2]) : 1500);

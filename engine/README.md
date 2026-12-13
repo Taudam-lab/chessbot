@@ -1,27 +1,32 @@
 # Moteur C++ de Taudambot
 
-Portage en C++ du moteur Python (`app/bots/`), pour gagner en vitesse. Le
-moteur Python reste la reference et l'adversaire de controle dans l'arene.
+Le moteur de production : un executable UCI en C++14, sans dependance, lance par
+lichess-bot. Il a commence comme un portage du moteur Python (`app/bots/`), qui
+reste la reference et l'adversaire de controle dans l'arene, puis s'en est
+ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse.
 
-Avancement :
+- **Generation des coups** : bitboards, « magic bitboards » pour les pieces
+  glissantes, hachage Zobrist incremental. Validee par perft.
+- **Recherche** : approfondissement iteratif, PVS, table de transposition,
+  reverse futility, futility, null move adaptatif, LMR, extension d'echec,
+  killers, historique, quiescence avec delta pruning, gestion du temps a deux
+  limites, ponder. Un seul thread de recherche. Les mesures de chaque elagage
+  sont dans `VERSIONS.md`.
+- **Evaluation NNUE** : reseau `768 -> Hx2 -> 1` (SCReLU, entiers 16 bits), H = 256
+  ou 512, lu dans l'en-tete du fichier. Le reseau en production est
+  `lichess-bot-service/net2-512.bin`.
+- **Evaluation classique**, utilisee quand aucun reseau n'est charge : identique
+  au centipion pres a `app/bots/evaluation.py`. Ses constantes sont generees dans
+  `src/eval_params.h` par `python -m tools.export_eval_params`, a relancer apres
+  tout reglage.
 
-1. **Generation des coups** (fait) : bitboards, « magic bitboards » pour les
-   pieces glissantes, position avec coups joues et annules, hachage Zobrist
-   incremental. Validee par perft.
-2. **Recherche et evaluation** (fait), portees de la version deployee (v3) :
-   - evaluation identique au centipion pres a `app/bots/evaluation.py`, dont
-     les constantes sont generees dans `src/eval_params.h` par
-     `python -m tools.export_eval_params` (a relancer apres tout reglage) ;
-   - recherche : approfondissement iteratif, PVS, table de transposition,
-     null move, LMR, extension d'echec, killers, historique, quiescence avec
-     delta pruning, gestion du temps a deux limites. Memes constantes que
-     `app/bots/minimax.py`. Seuls different l'ordre des coups a egalite de
-     tri et la table de transposition (taille fixe, 16 Mo par defaut).
-3. Protocole UCI, puis match contre la version Python dans l'arene.
-4. **NNUE** (en cours) : evaluation par reseau `768 -> 256x2 -> 1` (`src/nnue.*`),
-   chargee par l'option UCI `EvalFile` ; donnees d'entrainement produites par
-   `build/datagen` (parties du moteur contre lui-meme), reseau entraine par
-   `tools/train_nnue768.py`.
+## Options UCI
+
+| Option | Defaut | Role |
+|---|---|---|
+| `EvalFile` | vide | reseau NNUE a charger ; en cas d'echec, le moteur le dit sur stderr et garde l'evaluation precedente |
+| `Hash` | 16 | table de transposition, en Mo ; videe a chaque coup |
+| `Ponder` | false | declaree pour l'interface ; c'est `go ponder` / `ponderhit` qui commande la reflexion |
 
 ## Compiler
 
@@ -30,9 +35,19 @@ cd engine
 make            # Linux, ou mingw32-make sous Windows (C:\MinGW\bin dans le PATH)
 ```
 
-L'executable `build/perft` (ou `build/perft.exe`) est produit en C++14, sans
-dependance. Sous Windows, il est lie en statique, sinon il ne demarre pas quand
-un autre programme le lance (DLL de MinGW introuvables).
+Quatre executables sont produits dans `build/` (`.exe` sous Windows) :
+
+| Executable | Role |
+|---|---|
+| `taudambot` | le moteur UCI (bot `cpp` de l'arene) |
+| `perft` | test du generateur de coups |
+| `tool` | evaluation, recherche et bench en ligne de commande |
+| `datagen` | donnees d'entrainement NNUE : le moteur joue contre lui-meme |
+
+`make BUILD=build-dev` compile a part la version en cours de test (bot `cpp-dev`),
+sans toucher a la reference. Sous Windows, les executables sont lies en statique,
+sinon ils ne demarrent pas quand un autre programme les lance (DLL de MinGW
+introuvables).
 
 ## Verifier
 
@@ -41,7 +56,8 @@ un autre programme le lance (DLL de MinGW introuvables).
 ./build/perft hash 3 <FEN>     # cle Zobrist et annulation des coups, a chaque noeud
 ./build/perft divide 3 <FEN>   # compte par coup a la racine, pour deboguer
 python -m tools.check_perft    # comparaison a python-chess (depuis la racine du projet)
-python -m tools.check_engine   # evaluation et recherche comparees a la version Python
+python -m tools.check_engine   # evaluation classique et recherche comparees a la version Python
+python -m tools.check_uci      # protocole UCI, pendule, parties completes
 ./build/tool bench 1500        # vitesse de recherche
 ./build/tool bench 1500 net.bin              # idem avec un reseau NNUE
 ./build/tool nnue-check net.bin < fens.txt   # accumulateur incremental = recalcul complet
@@ -51,11 +67,28 @@ python -m tools.check_engine   # evaluation et recherche comparees a la version 
 Le compilateur MinGW local est en 32 bits et ne vectorise rien par defaut :
 pour mesurer la vitesse avec un reseau, compiler avec `-march=native`
 (`make BUILD=build-native CXXFLAGS="-O3 -std=c++14 -march=native"`), comme le
-font l'image de production (`-march=x86-64-v2`) et l'arene GCP.
+fait l'arene GCP. L'image de production est compilee en `-march=x86-64-v3` (AVX2) :
++12,8 % de noeuds/s par rapport a `x86-64-v2` sur la VM du bot.
+
+`check_engine` compare la recherche a celle de Python a titre indicatif : depuis
+les elagages de la v6, propres au C++, les deux n'explorent plus le meme arbre.
+L'evaluation classique, elle, doit rester identique.
 
 `perft` compte les positions atteignables a une profondeur donnee. Un seul coup
 oublie ou en trop (roque, prise en passant, promotion, clouage...) fausse le
 compte : c'est le test de reference d'un generateur de coups.
+
+## Generer des donnees NNUE
+
+```bash
+./build/datagen --out parties.txt --games 100 --nodes 5000 --net ../lichess-bot-service/net2-512.bin
+```
+
+Une ligne par position calme : `<FEN> | <score> | <resultat>`, du point de vue des
+Blancs. Sans `--net`, les parties sont jouees avec l'evaluation classique. Un
+processus occupe un coeur ; a graine (`--seed`) et options egales, la sortie est
+identique. A grande echelle : `tools/gcp_datagen.sh`. L'entrainement est decrit
+dans le [README principal](../README.md#entraîner-un-réseau).
 
 ## Organisation
 
@@ -67,6 +100,7 @@ compte : c'est le test de reference d'un generateur de coups.
 | `src/eval.*`, `src/eval_params.h` | Evaluation (constantes generees depuis Python) |
 | `src/nnue.*` | Evaluation NNUE (accumulateur incremental, quantification) |
 | `src/search.*` | Recherche et gestion du temps |
+| `src/uci_main.cpp` | Moteur UCI `taudambot` |
 | `src/perft_main.cpp` | Programme de test `perft` |
 | `src/tool_main.cpp` | Outil `tool` : evaluation, recherche et bench en mode lot |
 | `src/datagen_main.cpp` | Generation de donnees NNUE (parties du moteur contre lui-meme) |

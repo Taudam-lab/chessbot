@@ -10,16 +10,17 @@ namespace nnue {
 namespace {
 
 // Format du fichier (petit-boutiste) :
-//   "TDNN", version (u32), entrees (u32), neurones caches (u32),
-//   poids de l'accumulateur int16 [INPUTS][HIDDEN], biais int16 [HIDDEN],
-//   poids de sortie int16 [2 * HIDDEN], biais de sortie int32.
+//   "TDNN", version (u32), entrees (u32), neurones caches H (u32),
+//   poids de l'accumulateur int16 [INPUTS][H], biais int16 [H],
+//   poids de sortie int16 [2 * H], biais de sortie int32.
 constexpr std::uint32_t FILE_VERSION = 1;
 
 struct Network {
-    std::int16_t feature_weights[INPUTS][HIDDEN];
-    std::int16_t feature_bias[HIDDEN];
-    std::int16_t output_weights[2 * HIDDEN];
-    std::int32_t output_bias;
+    int hidden = 0;
+    std::vector<std::int16_t> feature_weights;  // [INPUTS][hidden]
+    std::vector<std::int16_t> feature_bias;     // [hidden]
+    std::vector<std::int16_t> output_weights;   // [2 * hidden]
+    std::int32_t output_bias = 0;
 };
 
 Network network;
@@ -36,16 +37,25 @@ inline int feature(Color perspective, int piece, int sq) {
     return relative * 64 + (sq ^ 56);
 }
 
-// Somme de clamp(v, 0, QA)^2 * w sur HIDDEN neurones. Les poids exportes sont
+inline const std::int16_t* feature_row(int index) {
+    return network.feature_weights.data() + std::size_t(index) * network.hidden;
+}
+
+// Les boucles sont ecrites pour une taille H connue a la compilation (le
+// compilateur les vectorise sans reste) ; chaque fonction publique choisit
+// l'instance qui correspond au reseau charge.
+
+// Somme de clamp(v, 0, QA)^2 * w sur H neurones. Les poids exportes sont
 // bornes a 127 en valeur absolue : v * w tient sur 16 bits et v * w * v sur
 // 32 bits, mais pas la somme complete. On somme donc par blocs de 64 en 32 bits
 // (64 * 255 * 255 * 127 < 2^31), boucle que le compilateur vectorise, puis les
 // blocs en 64 bits.
+template <int H>
 inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* weights) {
     constexpr int BLOCK = 64;
-    static_assert(HIDDEN % BLOCK == 0, "HIDDEN doit etre un multiple de 64");
+    static_assert(H % BLOCK == 0, "la couche cachee doit etre un multiple de 64");
     std::int64_t sum = 0;
-    for (int start = 0; start < HIDDEN; start += BLOCK) {
+    for (int start = 0; start < H; start += BLOCK) {
         std::int32_t part = 0;
         for (int i = start; i < start + BLOCK; ++i) {
             std::int16_t v = values[i] < 0 ? std::int16_t(0) : (values[i] > QA ? std::int16_t(QA) : values[i]);
@@ -57,6 +67,55 @@ inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* w
     return sum;
 }
 
+template <int H>
+void refresh_impl(Accumulator& acc, const int* board) {
+    for (int c = 0; c < 2; ++c) {
+        std::int16_t* values = acc.values[c];
+        std::memcpy(values, network.feature_bias.data(), sizeof(std::int16_t) * H);
+        for (int sq = 0; sq < 64; ++sq) {
+            if (board[sq] == NO_PIECE) continue;
+            const std::int16_t* row = feature_row(feature(Color(c), board[sq], sq));
+            for (int i = 0; i < H; ++i) values[i] = std::int16_t(values[i] + row[i]);
+        }
+    }
+}
+
+template <int H>
+void apply_impl(const Accumulator& src, Accumulator& dst, const Delta& delta) {
+    for (int c = 0; c < 2; ++c) {
+        const std::int16_t* from = src.values[c];
+        std::int16_t* to = dst.values[c];
+        const std::int16_t* add[4];
+        const std::int16_t* sub[4];
+        for (int k = 0; k < delta.adds; ++k) add[k] = feature_row(feature(Color(c), delta.add_piece[k], delta.add_square[k]));
+        for (int k = 0; k < delta.subs; ++k) sub[k] = feature_row(feature(Color(c), delta.sub_piece[k], delta.sub_square[k]));
+        // Cas courants en une seule passe : coup calme, prise.
+        if (delta.adds == 1 && delta.subs == 1) {
+            for (int i = 0; i < H; ++i) to[i] = std::int16_t(from[i] + add[0][i] - sub[0][i]);
+        } else if (delta.adds == 1 && delta.subs == 2) {
+            for (int i = 0; i < H; ++i) to[i] = std::int16_t(from[i] + add[0][i] - sub[0][i] - sub[1][i]);
+        } else {
+            std::memcpy(to, from, sizeof(std::int16_t) * H);
+            for (int k = 0; k < delta.adds; ++k)
+                for (int i = 0; i < H; ++i) to[i] = std::int16_t(to[i] + add[k][i]);
+            for (int k = 0; k < delta.subs; ++k)
+                for (int i = 0; i < H; ++i) to[i] = std::int16_t(to[i] - sub[k][i]);
+        }
+    }
+}
+
+template <int H>
+int evaluate_impl(const Accumulator& acc, Color side_to_move) {
+    const std::int16_t* us = acc.values[side_to_move];
+    const std::int16_t* them = acc.values[~side_to_move];
+    const std::int16_t* w = network.output_weights.data();
+    std::int64_t sum = screlu_dot<H>(us, w) + screlu_dot<H>(them, w + H);
+    // Echelle QA * QA * QB -> QA * QB, puis biais, puis centipions. Division
+    // entiere tronquee vers zero, comme l'export Python (tools/train_nnue768.py).
+    sum = sum / QA + network.output_bias;
+    return int(sum * SCALE / (std::int64_t(QA) * QB));
+}
+
 template <typename T>
 bool read_array(std::FILE* f, T* data, std::size_t count) {
     return std::fread(data, sizeof(T), count, f) == count;
@@ -66,6 +125,8 @@ bool read_array(std::FILE* f, T* data, std::size_t count) {
 
 bool detail::active_flag = false;
 
+int hidden() { return network.hidden; }
+
 bool load(const std::string& path, std::string& error) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) {
@@ -74,21 +135,25 @@ bool load(const std::string& path, std::string& error) {
     }
     // Lecture dans une copie : un fichier tronque ne doit pas abimer le
     // reseau deja charge.
-    std::vector<Network> buffer(1);
-    Network& net = buffer[0];
+    Network net;
     char magic[4];
     std::uint32_t header[3];
     bool ok = read_array(f, magic, 4) && read_array(f, header, 3);
     if (ok && (std::memcmp(magic, "TDNN", 4) != 0 || header[0] != FILE_VERSION)) {
         error = "format de reseau inconnu";
         ok = false;
-    } else if (ok && (header[1] != INPUTS || header[2] != HIDDEN)) {
-        error = "architecture differente de celle du moteur (" + std::to_string(header[1]) + " -> " +
-                std::to_string(header[2]) + ")";
+    } else if (ok && (header[1] != INPUTS || (header[2] != 256 && header[2] != 512))) {
+        error = "architecture non geree par le moteur (" + std::to_string(header[1]) + " -> " +
+                std::to_string(header[2]) + ", attendu 768 -> 256 ou 512)";
         ok = false;
     } else if (ok) {
-        ok = read_array(f, &net.feature_weights[0][0], std::size_t(INPUTS) * HIDDEN) &&
-             read_array(f, net.feature_bias, HIDDEN) && read_array(f, net.output_weights, 2 * HIDDEN) &&
+        net.hidden = int(header[2]);
+        net.feature_weights.resize(std::size_t(INPUTS) * net.hidden);
+        net.feature_bias.resize(net.hidden);
+        net.output_weights.resize(2 * std::size_t(net.hidden));
+        ok = read_array(f, net.feature_weights.data(), net.feature_weights.size()) &&
+             read_array(f, net.feature_bias.data(), net.feature_bias.size()) &&
+             read_array(f, net.output_weights.data(), net.output_weights.size()) &&
              read_array(f, &net.output_bias, 1);
         char extra;
         if (ok && std::fread(&extra, 1, 1, f) != 0) ok = false;
@@ -98,7 +163,7 @@ bool load(const std::string& path, std::string& error) {
     }
     std::fclose(f);
     if (!ok) return false;
-    network = net;
+    network = std::move(net);
     loaded = true;
     update_active();
     return true;
@@ -110,51 +175,17 @@ void set_enabled(bool value) {
 }
 
 void refresh(Accumulator& acc, const int* board) {
-    for (int c = 0; c < 2; ++c) {
-        std::int16_t* values = acc.values[c];
-        std::memcpy(values, network.feature_bias, sizeof(network.feature_bias));
-        for (int sq = 0; sq < 64; ++sq) {
-            if (board[sq] == NO_PIECE) continue;
-            const std::int16_t* row = network.feature_weights[feature(Color(c), board[sq], sq)];
-            for (int i = 0; i < HIDDEN; ++i) values[i] = std::int16_t(values[i] + row[i]);
-        }
-    }
+    if (network.hidden == 512) refresh_impl<512>(acc, board);
+    else refresh_impl<256>(acc, board);
 }
 
 void apply(const Accumulator& src, Accumulator& dst, const Delta& delta) {
-    for (int c = 0; c < 2; ++c) {
-        const std::int16_t* from = src.values[c];
-        std::int16_t* to = dst.values[c];
-        const std::int16_t* add[4];
-        const std::int16_t* sub[4];
-        for (int k = 0; k < delta.adds; ++k)
-            add[k] = network.feature_weights[feature(Color(c), delta.add_piece[k], delta.add_square[k])];
-        for (int k = 0; k < delta.subs; ++k)
-            sub[k] = network.feature_weights[feature(Color(c), delta.sub_piece[k], delta.sub_square[k])];
-        // Cas courants en une seule passe : coup calme, prise.
-        if (delta.adds == 1 && delta.subs == 1) {
-            for (int i = 0; i < HIDDEN; ++i) to[i] = std::int16_t(from[i] + add[0][i] - sub[0][i]);
-        } else if (delta.adds == 1 && delta.subs == 2) {
-            for (int i = 0; i < HIDDEN; ++i) to[i] = std::int16_t(from[i] + add[0][i] - sub[0][i] - sub[1][i]);
-        } else {
-            std::memcpy(to, from, sizeof(std::int16_t) * HIDDEN);
-            for (int k = 0; k < delta.adds; ++k)
-                for (int i = 0; i < HIDDEN; ++i) to[i] = std::int16_t(to[i] + add[k][i]);
-            for (int k = 0; k < delta.subs; ++k)
-                for (int i = 0; i < HIDDEN; ++i) to[i] = std::int16_t(to[i] - sub[k][i]);
-        }
-    }
+    if (network.hidden == 512) apply_impl<512>(src, dst, delta);
+    else apply_impl<256>(src, dst, delta);
 }
 
 int evaluate(const Accumulator& acc, Color side_to_move) {
-    const std::int16_t* us = acc.values[side_to_move];
-    const std::int16_t* them = acc.values[~side_to_move];
-    const std::int16_t* w = network.output_weights;
-    std::int64_t sum = screlu_dot(us, w) + screlu_dot(them, w + HIDDEN);
-    // Echelle QA * QA * QB -> QA * QB, puis biais, puis centipions. Division
-    // entiere tronquee vers zero, comme l'export Python (tools/train_nnue768.py).
-    sum = sum / QA + network.output_bias;
-    return int(sum * SCALE / (std::int64_t(QA) * QB));
+    return network.hidden == 512 ? evaluate_impl<512>(acc, side_to_move) : evaluate_impl<256>(acc, side_to_move);
 }
 
 }  // namespace nnue

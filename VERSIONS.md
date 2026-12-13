@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **07/12/2026**.
+État au **11/12/2026**.
 
 ## Résumé
 
@@ -19,6 +19,9 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v6-elagage` | 07/12/2026 (image `v16`, tag 20:47) | Reverse futility, futility et null move adaptatif dans la recherche ; part de la pendule selon l'avancement de la partie. +191 Elo en arène contre la `v15` | – | – |
 | `v6-noirs-e5` | 07/12/2026 (image `v17`, tag 21:22 UTC) | Même moteur ; avec les Noirs, le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | – | – |
 | `v7-ponder` | 07/12/2026 (image `v20`, tag 22:27 UTC) | Réflexion sur le temps adverse (`go ponder` / `ponderhit`) ; `move_overhead` 500 ms de la `v19`. +69 Elo en arène contre le moteur de la `v16` | – | – |
+| `v8-net2` | 09/12/2026 (image `v21`, tag 21:35 UTC) | Réseau NNUE `net2` (600 M positions jouées par le bot avec `net1`) à la place de `net1` ; même moteur, même livre. +357 Elo en arène contre `net1` | – | – |
+| `v9-net2-512` | 11/12/2026 (image `v22`, tag 19:49 UTC) | Réseau NNUE `net2-512` (768 → 512×2 → 1, mêmes données que `net2`, 8 époques) ; le moteur lit les réseaux de 256 ou 512. +68 Elo en arène contre `net2` | – | – |
+| `v9-avx2` | 11/12/2026 (image `v23`, tag 21:13 UTC) | Même moteur et même réseau que la `v9-net2-512`, compilé en `x86-64-v3` (AVX2) au lieu de `x86-64-v2` : +12,8 % de n/s sur la VM du bot, recherche identique | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -52,13 +55,16 @@ ci-dessous a disparu le 23/11/2026.
 | 07/12 | `v17` (commit `9f61901`) | Version `v6-noirs-e5` : même moteur que la `v16`, livre modifié par `tools/book_prefer.py` pour répondre 1...e5 à 1.e4 |
 | 07/12 | `v19` | Même moteur et même livre que la `v17` ; `move_overhead` 1000 → 500 ms (voir « Latence et `move_overhead` ») |
 | 07/12 | `v20` (commit `5cdd4ac`) | Version `v7-ponder` : réflexion sur le temps adverse (voir plus bas), `move_overhead` 500 ms et livre de la `v19`. Retour arrière : image `v19` |
+| 09/12 | `v21` | Version `v8-net2` : réseau `net2.bin` au lieu de `net1.bin`, moteur, livre et réglages de la `v20`. Retour arrière : image `v20` |
+| 11/12 | `v22` | Version `v9-net2-512` : réseau `net2-512.bin` au lieu de `net2.bin` ; moteur de la `v21` plus la lecture des réseaux de 512. Retour arrière : image `v21` |
+| 11/12 | `v23` | Version `v9-avx2` : moteur compilé en `x86-64-v3` (AVX2), sinon identique à la `v22`. Retour arrière : image `v22` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
 - Azure Container Apps, groupe de ressources `rg-chessbot`, région France Central, profil Consumption.
 - Conteneur `chessbot-lichess-bot`, un seul réplica en permanence (il doit rester connecté à Lichess).
 - Image construite en local et poussée sur `acrchessbot` (le build serveur `az acr build` est bloqué sur cet
-  abonnement). Procédure complète dans la section « Déploiement » du `README.md`.
+  abonnement).
 
 | Date | Révision / image | Ressources | Changement |
 |---|---|---|---|
@@ -315,6 +321,28 @@ on attend plutôt +30 à +50 Elo.
 Piste liée, non concluante seule : garder la table de transposition d'un coup à l'autre (branche
 `tt-persistante`), à égalité après 136 parties contre la `v16`. Avec le ponder, elle pourrait servir quand
 l'adversaire ne joue pas le coup attendu.
+
+## v8 — `v8-net2`
+
+Image `chessbot-lichess-bot:v21`. Seul le réseau change : `net2.bin` (même architecture 768 → 256×2 → 1 que
+`net1`), entraîné sur 600 405 675 positions de parties jouées par le moteur avec `net1` (19 h sur 28 vCPU),
+puis 4 époques sur un GPU L4 (`tools/gcp_train.sh`). Aucune position notée par Stockfish.
+
+Mesure sur GCP, même moteur des deux côtés, `net2` contre `net1`, 400 parties en 10+0.1, ouvertures du livre :
+**327 V / 55 N / 18 D, +357 Elo [+317 ; +405]**, aucune défaite au temps. Journal :
+`data/arena-20261209-214614.log`. Écart entre deux réseaux de la même lignée : sur Lichess, on attend nettement
+moins. Détails : `docs/decisions/2026-12-09-datagen-nnue-gen2.md` et `docs/decisions/2026-12-09-net2-gen2.md`.
+
+## v9 — `v9-net2-512`
+
+Image `chessbot-lichess-bot:v22`. Le réseau passe à une couche cachée de 512 (`net2-512.bin`, 768 → 512×2 → 1),
+entraîné sur les mêmes 600 405 675 positions que `net2`, 8 époques sur un GPU L4 (validation 0,00948 contre
+0,00976 pour `net2`). Le moteur lit désormais la taille cachée dans l'en-tête du réseau (256 ou 512) ; recherche,
+livre et réglages sont ceux de la `v21`. Chaque évaluation coûte plus cher (×0,62 en n/s au banc du portable).
+
+Mesure sur GCP, même moteur des deux côtés, `net2-512` contre `net2`, 400 parties en 10+0.1, ouvertures du
+livre : **158 V / 161 N / 81 D, 59,6 %, +68 Elo [+42 ; +95]**, aucune défaite au temps. Journal :
+`data/arena-20261211-191510.log`. Détails : `docs/decisions/2026-12-11-net2-512.md`.
 
 ## Livre d'ouvertures
 
