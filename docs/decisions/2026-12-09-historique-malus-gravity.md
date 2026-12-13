@@ -1,8 +1,8 @@
 # Pénalité d'historique + gravity : +21 Elo sur 1 200 parties
 
 - **Date** : 09/12/2026 (match de 18:47 à 19:16 UTC)
-- **Type** : Résultat
-- **Statut** : Retenue (sur la branche `ordre-coups`, pas déployée)
+- **Type** : Décision + résultat
+- **Statut** : Retenue, déployée le 13/12/2026 à 20:32 UTC (image `v25`, tag `v11-historique`)
 - **Branche / commit** : `ordre-coups` @ `241b643` + modifications non commitées (worktree `H:/Documents/2026/projet/chessbot-ordre`)
 - **Version concernée** : aucune (référence : `v7-ponder` / image `v20`)
 
@@ -67,6 +67,26 @@ Même protocole (étape 1 seule, net1 des deux côtés, contre v20, GCP c2d-high
 
 0 défaite au temps, P(étape 1 plus forte) = 99,7 % sur le cumul. Le gain est maintenant significatif, mais
 petit. Il reste à vérifier avec net2 avant tout déploiement. Journal : `data/arena_ordre_etape1_gcp_bis.log`.
+
+## Suite (13/12/2026) : par-dessus SPSA, avec net2-512, puis déploiement
+
+Étape 1 fusionnée avec les constantes SPSA (branche `recherche-v24`, commit `02caa65`), contre SPSA seul (moteur de
+l'image `v24`). net2-512 des deux côtés, 10+0.1, livre d'ouvertures, GCP c2d-highcpu-16.
+
+| Match | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|
+| 1re partie (VM bloquée à 870) | 870 | 52,1 % (231 V / 444 N / 195 D) | +14 [−2 ; +31] |
+| complément | 330 | 49,7 % (69 V / 190 N / 71 D) | −2 [−27 ; +22] |
+| **cumul** | 1 200 | 51,4 % (300 V / 634 N / 266 D) | **+10 [−4 ; +23]** |
+
+0 défaite au temps, P(plus fort) ≈ 92 %. L'intervalle contient 0 : gain probable mais pas démontré dans cette
+configuration. Déployé quand même, à la demande de l'utilisateur, en image `v25` (commit `d3549b3`).
+
+La VM s'est bloquée faute de mémoire : `tools/arena.py` laissait deux moteurs ouverts par partie (corrigé en
+`3e915fe`). Sans réflexion sur le temps adverse, ces moteurs sont inactifs : les 870 parties restent valables. Avec
+elle (`*-ponder`), ils continuent de calculer et faussent le match.
+
+Journaux : `gs://taudambot-chess-nnue/v24/arena-20261213-193414/` et `gs://taudambot-chess-nnue/v24/arena-20261213-205137/`.
 
 ## Liens
 
