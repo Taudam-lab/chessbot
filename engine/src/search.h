@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "position.h"
@@ -137,5 +138,17 @@ private:
     double ponderhit_ms_ = -1;    // instant du ponderhit vu par la recherche (< 0 : pas encore)
     bool ponder_stop_ = false;    // au ponderhit, le temps prevu etait deja ecoule
 };
+
+// Constantes de recherche reglables sans recompiler : options UCI entieres,
+// pour le reglage automatique par SPSA (tools/spsa.py).
+struct TuneParam {
+    const char* name;
+    int* value;
+    int min;
+    int max;
+};
+const std::vector<TuneParam>& tune_params();
+// Vrai si `name` est un parametre reglable ; la valeur est bornee a [min, max].
+bool set_tune_param(const std::string& name, int value);
 
 }  // namespace chess
