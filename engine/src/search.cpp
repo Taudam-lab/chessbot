@@ -39,6 +39,13 @@ int RFP_MARGIN = 71;
 int FUTILITY_MAX_DEPTH = 4;
 int FUTILITY_BASE = 70;
 int FUTILITY_MARGIN = 99;
+// Prises perdantes (echange statique, see_ge). Jusqu'a SEE_MAX_DEPTH, hors PV,
+// une prise sans echec qui perd plus de SEE_MARGIN par demi-coup n'est pas
+// cherchee (profondeur 0 : desactive). En quiescence, QS_SEE = 1 ignore toute
+// prise dont l'echange perd du materiel.
+int SEE_MAX_DEPTH = 4;
+int SEE_MARGIN = 100;
+int QS_SEE = 1;
 int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
 
@@ -86,6 +93,61 @@ constexpr double MIN_STABLE_FACTOR = 0.5;
 constexpr double MIN_MOVE_MS = 50;
 
 constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
+
+// Valeurs pour l'echange statique (le roi ne peut pas etre pris).
+constexpr int SEE_VALUE[6] = {100, 320, 330, 500, 900, 20000};
+
+Bitboard diagonal_sliders(const Position& pos) {
+    return pos.pieces(WHITE, BISHOP) | pos.pieces(BLACK, BISHOP) | pos.pieces(WHITE, QUEEN) | pos.pieces(BLACK, QUEEN);
+}
+
+Bitboard straight_sliders(const Position& pos) {
+    return pos.pieces(WHITE, ROOK) | pos.pieces(BLACK, ROOK) | pos.pieces(WHITE, QUEEN) | pos.pieces(BLACK, QUEEN);
+}
+
+Bitboard attackers_to(const Position& pos, int sq, Bitboard occ) {
+    return (PAWN_ATTACKS[BLACK][sq] & pos.pieces(WHITE, PAWN)) | (PAWN_ATTACKS[WHITE][sq] & pos.pieces(BLACK, PAWN)) |
+           (KNIGHT_ATTACKS[sq] & (pos.pieces(WHITE, KNIGHT) | pos.pieces(BLACK, KNIGHT))) |
+           (KING_ATTACKS[sq] & (pos.pieces(WHITE, KING) | pos.pieces(BLACK, KING))) |
+           (bishop_attacks(sq, occ) & diagonal_sliders(pos)) | (rook_attacks(sq, occ) & straight_sliders(pos));
+}
+
+// Vrai si l'echange de pieces lance par `m` sur sa case d'arrivee rapporte au
+// moins `threshold` au camp qui joue `m`, chaque camp reprenant avec sa piece
+// la moins chere et pouvant s'arreter quand il veut (clouages ignores).
+bool see_ge(const Position& pos, Move m, int threshold) {
+    // Prise en passant, promotion, roque : rares, on suppose l'echange neutre.
+    if (move_flag(m) == EN_PASSANT || is_promotion(m) || is_castling(m)) return threshold <= 0;
+    const int from = move_from(m), to = move_to(m);
+    const int captured = pos.piece_on(to);
+    int swap = (captured == NO_PIECE ? 0 : SEE_VALUE[type_of(captured)]) - threshold;
+    if (swap < 0) return false;
+    swap = SEE_VALUE[type_of(pos.piece_on(from))] - swap;
+    if (swap <= 0) return true;
+
+    Bitboard occ = pos.occupied() ^ square_bb(from) ^ square_bb(to);
+    Bitboard attackers = attackers_to(pos, to, occ);
+    const Bitboard diagonal = diagonal_sliders(pos), straight = straight_sliders(pos);
+    Color side = color_of(pos.piece_on(from));
+    int result = 1;
+    while (true) {
+        side = ~side;
+        attackers &= occ;
+        const Bitboard mine = attackers & pos.pieces(side);
+        if (!mine) break;
+        result ^= 1;
+        int pt = PAWN;
+        while (!(mine & pos.pieces(side, PieceType(pt)))) ++pt;
+        // Le roi ne reprend que si l'adversaire n'a plus rien sur la case.
+        if (pt == KING) return ((attackers & pos.pieces(~side)) ? result ^ 1 : result) != 0;
+        swap = SEE_VALUE[pt] - swap;
+        if (swap < result) break;
+        occ ^= square_bb(lsb(mine & pos.pieces(side, PieceType(pt))));
+        if (pt == PAWN || pt == BISHOP || pt == QUEEN) attackers |= bishop_attacks(to, occ) & diagonal;
+        if (pt == ROOK || pt == QUEEN) attackers |= rook_attacks(to, occ) & straight;
+    }
+    return result != 0;
+}
 
 // Facteur applique a la limite souple : au-dessus de 1 quand la recherche est
 // instable (le meilleur coup change, ou le score chute), en dessous quand le
@@ -461,6 +523,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check) 
     for (int i = 0; i < moves.size; ++i) {
         Move m = pick_move(moves, scores);
         const bool capture = is_capture(m);
+        // A calculer avant de jouer le coup.
+        const bool losing_capture = capture && !pv && !in_check && legal_count > 0 && depth <= SEE_MAX_DEPTH &&
+                                    !see_ge(pos_, m, -SEE_MARGIN * depth);
         pos_.make_move(m);
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
@@ -475,6 +540,12 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check) 
         // Seulement apres un premier coup cherche, et si on n'est pas mate.
         if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
             depth <= FUTILITY_MAX_DEPTH && static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) {
+            pos_.unmake_move(m);
+            continue;
+        }
+
+        // Prise perdante : un sacrifice qui donne echec reste cherche.
+        if (losing_capture && !gives_check && best_score > -MATE_THRESHOLD) {
             pos_.unmake_move(m);
             continue;
         }
@@ -550,6 +621,8 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
         int gain = piece_value(victim);
         if (is_promotion(m)) gain += piece_value(promotion_type(m)) - piece_value(PAWN);
         if (stand_pat + gain + DELTA_MARGIN < alpha) continue;
+        // Prise perdante : l'adversaire reprend et le camp au trait y laisse du materiel.
+        if (QS_SEE && !see_ge(pos_, m, 0)) continue;
 
         pos_.make_move(m);
         if (!pos_.was_legal()) {
@@ -594,6 +667,9 @@ const std::vector<TuneParam>& tune_params() {
         {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
         {"FUTILITY_BASE", &FUTILITY_BASE, 0, 400},
         {"FUTILITY_MARGIN", &FUTILITY_MARGIN, 10, 400},
+        {"SEE_MAX_DEPTH", &SEE_MAX_DEPTH, 0, 12},
+        {"SEE_MARGIN", &SEE_MARGIN, 0, 400},
+        {"QS_SEE", &QS_SEE, 0, 1},
         {"LMR_MIN_MOVE", &LMR_MIN_MOVE, 1, 12},
         {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
         {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},
