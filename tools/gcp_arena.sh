@@ -236,7 +236,13 @@ echo "Match lance. Journal local : $LOG_LOCAL (recopie toutes les $((POLL_SECOND
 # --- 4. Suivi jusqu'a la fin du match.
 while true; do
   sleep "$POLL_SECONDS"
-  if ! gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" >/dev/null 2>&1; then
+  # Seul un "was not found" prouve que la VM n'existe plus. Toute autre erreur
+  # (reseau coupe, portable qui sort de veille) est passagere : on reessaie.
+  if ! described=$(gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" 2>&1); then
+    if [[ $described != *"was not found"* ]]; then
+      echo "$(date +%H:%M) : GCP injoignable, nouvel essai dans $((POLL_SECONDS / 60)) min"
+      continue
+    fi
     echo "La VM a disparu (reprise par Google ou duree maximale atteinte). Parties deja jouees : $LOG_LOCAL" >&2
     CREATED=
     exit 1
