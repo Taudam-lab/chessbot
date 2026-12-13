@@ -6,7 +6,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
 | 13/12/2026 | [Diagnostic du LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md) | Résultat | Non concluante | 46 % des bons coups calmes jetés par le LMP le sont parce que les prises perdantes comptent dans le rang ; à confirmer en arène |
-| 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Résultat | En test | 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
+| 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Décision + résultat | Retenue | Déployé (image v24) : 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
 | 11/12/2026 | [Compilation AVX2](2026-12-11-compilation-avx2.md) | Décision + résultat | Retenue | Déployé (image v23) : moteur de production en x86-64-v3 au lieu de v2 : +12,8 % de n/s sur la t2d du bot, comportement identique |
 | 11/12/2026 | [Réseau NNUE 512 (net2-512)](2026-12-11-net2-512.md) | Décision + résultat | Retenue | Couche cachée 512, 8 époques sur GPU L4 : +68 Elo [+42 ; +95] contre net2, 400 parties en 10+0.1, même moteur |
 | 09/12/2026 | [net2 (gen 2) vs net1](2026-12-09-net2-gen2.md) | Résultat | Retenue | net2, 600 M positions, 4 époques sur GPU L4 : +357 Elo [+317 ; +405] contre net1, 400 parties en 10+0.1 |

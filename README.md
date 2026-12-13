@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v9-avx2` (image `v23`, depuis le 11/12/2026) : réseau `net2-512`, moteur compilé en AVX2. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v10-spsa` (image `v24`, depuis le 13/12/2026) : réseau `net2-512`, constantes de recherche réglées par SPSA. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
