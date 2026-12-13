@@ -102,7 +102,9 @@ private:
 
     struct TimeUp {};
 
-    int negamax(int depth, int alpha, int beta, int ply);
+    // `known_check` : le camp au trait est-il en echec (1 / 0), si l'appelant
+    // l'a deja calcule ; -1 sinon.
+    int negamax(int depth, int alpha, int beta, int ply, int known_check = -1);
     int quiescence(int alpha, int beta, int ply);
     void search_root(int depth, Move previous_best, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
