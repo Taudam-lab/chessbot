@@ -114,6 +114,7 @@ private:
     double elapsed_ms() const;
     std::vector<Move> principal_variation(Move first, int max_length);
     void record_killer(Move m, int ply);
+    void update_history(Move m, int bonus);
     std::uint64_t next_random();
 
     TTEntry* probe(std::uint64_t key);

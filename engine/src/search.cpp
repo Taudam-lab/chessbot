@@ -46,7 +46,12 @@ constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
 constexpr int PROMOTION_SCORE = 90000;
 constexpr int KILLER_SCORES[2] = {80000, 79000};
-constexpr int HISTORY_CAP = 70000;  // sous les killers
+// Historique des coups calmes, borne par HISTORY_MAX (sous les killers) :
+// la mise a jour « gravity » freine d'autant plus que la valeur s'approche de
+// la borne, donc un coup qui se met a echouer redescend vite.
+constexpr int HISTORY_MAX = 16384;
+constexpr int HISTORY_BONUS_MAX = 1200;
+constexpr int MAX_QUIETS_TRACKED = 64;
 int DELTA_MARGIN = 236;
 
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
@@ -231,6 +236,11 @@ int Searcher::move_score(Move m, Move tt_move, int ply) const {
     if (m == killers_[ply][0]) return KILLER_SCORES[0];
     if (m == killers_[ply][1]) return KILLER_SCORES[1];
     return history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+}
+
+void Searcher::update_history(Move m, int bonus) {
+    int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+    h += bonus - h * std::abs(bonus) / HISTORY_MAX;
 }
 
 void Searcher::record_killer(Move m, int ply) {
@@ -434,6 +444,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     int best_score = -INFINITE_SCORE;
     Move best_move = NO_MOVE;
     int legal_count = 0;
+    // Coups calmes cherches sans coupure : penalises si un autre coup coupe.
+    Move quiets_tried[MAX_QUIETS_TRACKED];
+    int quiet_count = 0;
     for (int i = 0; i < moves.size; ++i) {
         Move m = moves.moves[i];
         const bool capture = is_capture(m);
@@ -478,14 +491,17 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
         }
         if (best_score > alpha) alpha = best_score;
         if (alpha >= beta) {
-            // Coupure par un coup calme : killer et historique.
-            if (!capture && !is_promotion(m)) {
+            // Coupure par un coup calme : killer, bonus d'historique pour lui,
+            // malus pour les coups calmes essayes avant lui.
+            if (quiet) {
                 record_killer(m, ply);
-                int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
-                h = std::min(h + depth * depth, HISTORY_CAP);
+                const int bonus = std::min(16 * depth * depth + 32 * depth + 16, HISTORY_BONUS_MAX);
+                update_history(m, bonus);
+                for (int q = 0; q < quiet_count; ++q) update_history(quiets_tried[q], -bonus);
             }
             break;
         }
+        if (quiet && quiet_count < MAX_QUIETS_TRACKED) quiets_tried[quiet_count++] = m;
     }
 
     // Le mat se mesure en demi-coups : preferer un mat proche, repousser le sien.
