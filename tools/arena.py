@@ -306,7 +306,16 @@ def _play_spec_by_name(
     process."""
     bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
     bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
-    return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
+    try:
+        return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
+    finally:
+        # Un bot avec un reseau est recree a chaque partie (`_resolve_bot`), et
+        # son moteur avec : sans fermeture, ils s'accumulent (2 par partie,
+        # ~20 Mo chacun avec net2-512) jusqu'a saturer la memoire.
+        for bot in (bot_a, bot_b):
+            close = getattr(bot, "close", None)
+            if close is not None:
+                close()
 
 
 def _record_and_print(spec: _GameSpec, result: GameResult, games: int, score: _Score) -> None:

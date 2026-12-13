@@ -1,10 +1,10 @@
 # Réglage SPSA des élagages : +21 Elo en 10+0.1, +28 Elo en 30+0.3
 
 - **Date** : 12/12/2026 (matchs terminés au plus tard à 10:39 UTC pour le 30+0.3 ; fiche écrite le 13/12)
-- **Type** : Résultat
-- **Statut** : En test (validé en arène, pas intégré à `nnue` ni déployé)
-- **Branche / commit** : `spsa` @ `0755146` + modifications non commitées (worktree `H:/Documents/2026/projet/chessbot-spsa`)
-- **Version concernée** : aucune (référence : image `v23`, réseau net2-512)
+- **Type** : Décision + résultat
+- **Statut** : Retenue, déployée le 13/12/2026 à 18:54 UTC (image `v24`, tag `v10-spsa`)
+- **Branche / commit** : `spsa` @ `baff157`, fusionnée dans `nnue` @ `7c4360b`
+- **Version concernée** : `v10-spsa` / image `v24` (référence et retour arrière : image `v23`)
 
 ## Contexte
 
@@ -40,7 +40,8 @@ Validation contre le moteur en production, net2-512 des deux côtés, ouvertures
 
 ## Conséquences et suite
 
-Remettre ces valeurs en `constexpr` dans `nnue`, puis décider du déploiement. Elles servent de base aux
+Déployé le 13/12/2026 (cf. `VERSIONS.md`), avec le moteur exactement tel qu'il a été testé : les constantes
+restent des options UCI. Les remettre en `constexpr` est possible plus tard (gain de vitesse non mesuré). Elles servent de base aux
 essais suivants sur l'élagage : voir [ordre des coups et LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md).
 
 ## Liens

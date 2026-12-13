@@ -5,11 +5,12 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 13/12/2026 | [Licence MIT](2026-12-13-licence-mit.md) | Décision | Retenue | Le dépôt public passe sous licence MIT (GPL v3 et absence de licence écartées) |
 | 13/12/2026 | [Diagnostic du LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md) | Résultat | Non concluante | 46 % des bons coups calmes jetés par le LMP le sont parce que les prises perdantes comptent dans le rang ; à confirmer en arène |
-| 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Résultat | En test | 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
+| 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Décision + résultat | Retenue | Déployé (image v24) : 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
 | 11/12/2026 | [Compilation AVX2](2026-12-11-compilation-avx2.md) | Décision + résultat | Retenue | Déployé (image v23) : moteur de production en x86-64-v3 au lieu de v2 : +12,8 % de n/s sur la t2d du bot, comportement identique |
 | 11/12/2026 | [Réseau NNUE 512 (net2-512)](2026-12-11-net2-512.md) | Décision + résultat | Retenue | Couche cachée 512, 8 époques sur GPU L4 : +68 Elo [+42 ; +95] contre net2, 400 parties en 10+0.1, même moteur |
 | 09/12/2026 | [net2 (gen 2) vs net1](2026-12-09-net2-gen2.md) | Résultat | Retenue | net2, 600 M positions, 4 époques sur GPU L4 : +357 Elo [+317 ; +405] contre net1, 400 parties en 10+0.1 |
-| 09/12/2026 | [Pénalité d'historique + gravity](2026-12-09-historique-malus-gravity.md) | Résultat | Retenue | Étape 1 de l'ordre des coups : +21,5 Elo [+6 ; +37] sur 1 200 parties contre v20 ; avec countermove : −10 [−36 ; +17] |
+| 09/12/2026 | [Pénalité d'historique + gravity](2026-12-09-historique-malus-gravity.md) | Décision + résultat | Retenue | Déployé le 13/12 (image v25) : +21,5 Elo [+6 ; +37] avec net1, +10 [−4 ; +23] par-dessus SPSA avec net2-512 (1 200 parties chacun) |
 | 09/12/2026 | [Datagen NNUE gen 2](2026-12-09-datagen-nnue-gen2.md) | Décision + résultat | Retenue | ~600 M positions jouées par le bot avec net1 (28 vCPU, 19 h, 8,4 Gio sur GCS), sans Stockfish |
 | 08/12/2026 | [VM t2d-standard-1](2026-12-08-vm-t2d-standard-1.md) | Décision + résultat | Retenue | VM du bot e2-medium → t2d-standard-1 : ×1,44 n/s au banc, ≈×2,6 en partie, +6,4 €/mois |

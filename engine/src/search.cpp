@@ -20,31 +20,39 @@ namespace chess {
 
 namespace {
 
+// Constantes des elagages et de la LMR : valeurs du reglage SPSA du 10-12/12/2026
+// (tools/spsa.py, 6000 paires en 10+0.1 avec net2), reglables en options UCI.
+
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 
 // Null move : reduction 3 + profondeur / 4 (mesure en arene : +52 Elo contre
 // une reduction fixe de 2 a partir de la profondeur 4).
-constexpr int NULL_MOVE_MIN_DEPTH = 3;
-constexpr int NULL_MOVE_BASE_REDUCTION = 3;
-constexpr int NULL_MOVE_DEPTH_DIVISOR = 4;
+int NULL_MOVE_MIN_DEPTH = 2;
+int NULL_MOVE_BASE_REDUCTION = 2;
+int NULL_MOVE_DEPTH_DIVISOR = 4;
 // Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
-constexpr int RFP_MAX_DEPTH = 6;
-constexpr int RFP_MARGIN = 80;
+int RFP_MAX_DEPTH = 6;
+int RFP_MARGIN = 71;
 // Futility des coups calmes jusqu'a la profondeur 3, marge 80 + 100 par
 // demi-coup (+63 Elo). Ensemble, les trois : +199 Elo (VERSIONS.md).
-constexpr int FUTILITY_MAX_DEPTH = 3;
-constexpr int FUTILITY_BASE = 80;
-constexpr int FUTILITY_MARGIN = 100;
-constexpr int LMR_MIN_MOVE = 3;
-constexpr int LMR_DEEP_MOVE = 6;
+int FUTILITY_MAX_DEPTH = 4;
+int FUTILITY_BASE = 70;
+int FUTILITY_MARGIN = 99;
+int LMR_MIN_MOVE = 4;
+int LMR_DEEP_MOVE = 9;
 
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
 constexpr int PROMOTION_SCORE = 90000;
 constexpr int KILLER_SCORES[2] = {80000, 79000};
-constexpr int HISTORY_CAP = 70000;  // sous les killers
-constexpr int DELTA_MARGIN = 200;
+// Historique des coups calmes, borne par HISTORY_MAX (sous les killers) :
+// la mise a jour « gravity » freine d'autant plus que la valeur s'approche de
+// la borne, donc un coup qui se met a echouer redescend vite.
+constexpr int HISTORY_MAX = 16384;
+constexpr int HISTORY_BONUS_MAX = 1200;
+constexpr int MAX_QUIETS_TRACKED = 64;
+int DELTA_MARGIN = 236;
 
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
@@ -228,6 +236,11 @@ int Searcher::move_score(Move m, Move tt_move, int ply) const {
     if (m == killers_[ply][0]) return KILLER_SCORES[0];
     if (m == killers_[ply][1]) return KILLER_SCORES[1];
     return history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+}
+
+void Searcher::update_history(Move m, int bonus) {
+    int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+    h += bonus - h * std::abs(bonus) / HISTORY_MAX;
 }
 
 void Searcher::record_killer(Move m, int ply) {
@@ -431,6 +444,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     int best_score = -INFINITE_SCORE;
     Move best_move = NO_MOVE;
     int legal_count = 0;
+    // Coups calmes cherches sans coupure : penalises si un autre coup coupe.
+    Move quiets_tried[MAX_QUIETS_TRACKED];
+    int quiet_count = 0;
     for (int i = 0; i < moves.size; ++i) {
         Move m = moves.moves[i];
         const bool capture = is_capture(m);
@@ -475,14 +491,17 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
         }
         if (best_score > alpha) alpha = best_score;
         if (alpha >= beta) {
-            // Coupure par un coup calme : killer et historique.
-            if (!capture && !is_promotion(m)) {
+            // Coupure par un coup calme : killer, bonus d'historique pour lui,
+            // malus pour les coups calmes essayes avant lui.
+            if (quiet) {
                 record_killer(m, ply);
-                int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
-                h = std::min(h + depth * depth, HISTORY_CAP);
+                const int bonus = std::min(16 * depth * depth + 32 * depth + 16, HISTORY_BONUS_MAX);
+                update_history(m, bonus);
+                for (int q = 0; q < quiet_count; ++q) update_history(quiets_tried[q], -bonus);
             }
             break;
         }
+        if (quiet && quiet_count < MAX_QUIETS_TRACKED) quiets_tried[quiet_count++] = m;
     }
 
     // Le mat se mesure en demi-coups : preferer un mat proche, repousser le sien.
@@ -552,6 +571,33 @@ std::vector<Move> Searcher::principal_variation(Move first, int max_length) {
     }
     for (auto it = pv.rbegin(); it != pv.rend(); ++it) pos_.unmake_move(*it);
     return pv;
+}
+
+const std::vector<TuneParam>& tune_params() {
+    static const std::vector<TuneParam> params = {
+        {"NULL_MOVE_MIN_DEPTH", &NULL_MOVE_MIN_DEPTH, 1, 8},
+        {"NULL_MOVE_BASE_REDUCTION", &NULL_MOVE_BASE_REDUCTION, 1, 6},
+        {"NULL_MOVE_DEPTH_DIVISOR", &NULL_MOVE_DEPTH_DIVISOR, 2, 12},
+        {"RFP_MAX_DEPTH", &RFP_MAX_DEPTH, 1, 12},
+        {"RFP_MARGIN", &RFP_MARGIN, 10, 300},
+        {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
+        {"FUTILITY_BASE", &FUTILITY_BASE, 0, 400},
+        {"FUTILITY_MARGIN", &FUTILITY_MARGIN, 10, 400},
+        {"LMR_MIN_MOVE", &LMR_MIN_MOVE, 1, 12},
+        {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
+        {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},
+    };
+    return params;
+}
+
+bool set_tune_param(const std::string& name, int value) {
+    for (const TuneParam& p : tune_params()) {
+        if (name == p.name) {
+            *p.value = std::min(std::max(value, p.min), p.max);
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace chess

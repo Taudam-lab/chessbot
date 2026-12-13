@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v9-avx2` (image `v23`, depuis le 11/12/2026) : réseau `net2-512`, moteur compilé en AVX2. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v11-historique` (image `v25`, depuis le 13/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -42,6 +42,8 @@ Où trouver quoi :
 | v7 | réflexion sur le temps adverse | +69 [+42 ; +97] |
 | v8 | réseau `net2`, entraîné sur 600 M de positions | +357 [+317 ; +405] |
 | v9 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
+| v10 | constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
+| v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
@@ -245,3 +247,7 @@ docs/decisions/       journal des décisions et des résultats
 VERSIONS.md           historique des versions déployées
 .claude/              sous-agents et skills de développement
 ```
+
+## Licence
+
+Code sous licence [MIT](LICENSE). Les dépendances gardent la leur, notamment [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) (AGPL v3), installé dans l'image Docker, et [python-chess](https://github.com/niklasf/python-chess) (GPL v3), utilisé par `app/` et `tools/`.
