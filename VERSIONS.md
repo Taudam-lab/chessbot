@@ -24,6 +24,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v9-avx2` | 11/12/2026 (image `v23`, tag 21:13 UTC) | Même moteur et même réseau que la `v9-net2-512`, compilé en `x86-64-v3` (AVX2) au lieu de `x86-64-v2` : +12,8 % de n/s sur la VM du bot, recherche identique | – | – |
 | `v10-spsa` | 13/12/2026 (image `v24`, tag 18:54 UTC) | 11 constantes de recherche (élagages, LMR, delta pruning) réglées par SPSA ; même réseau, même livre. En arène contre la `v23` : +21 Elo [−3 ; +45] en 10+0.1, +28 [+6 ; +50] en 30+0.3 | – | – |
 | `v11-historique` | 13/12/2026 (image `v25`, tag 20:32 UTC) | Pénalité d'historique + mise à jour gravity pour l'ordre des coups calmes, par-dessus la `v10-spsa`. +10 Elo [−4 ; +23] en arène contre le moteur de la `v24` (1 200 parties en 10+0.1) : gain probable, pas démontré | – | – |
+| `v11-vitesse` | 13/12/2026 (image `v26`, tag 21:19 UTC) | Même jeu que la `v11-historique`, +11,4 % de n/s sur la VM du bot : choix des coups sans tri complet, échec transmis au fils, SCReLU en AVX2. Pas de match d'arène (recherche identique) | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -62,6 +63,7 @@ ci-dessous a disparu le 23/11/2026.
 | 11/12 | `v23` | Version `v9-avx2` : moteur compilé en `x86-64-v3` (AVX2), sinon identique à la `v22`. Retour arrière : image `v22` |
 | 13/12 | `v24` (commit `7c4360b`) | Version `v10-spsa` : constantes de recherche réglées par SPSA, aussi exposées en options UCI ; sinon identique à la `v23`. Retour arrière : image `v23` |
 | 13/12 | `v25` (commit `d3549b3`) | Version `v11-historique` : pénalité d'historique + gravity, sinon identique à la `v24`. Retour arrière : image `v24` |
+| 13/12 | `v26` (commit `dcc3a71`) | Version `v11-vitesse` : moteur plus rapide, recherche identique à la `v25`. Retour arrière : image `v25` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 

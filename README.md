@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v11-historique` (image `v25`, depuis le 13/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v11-vitesse` (image `v26`, depuis le 13/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
