@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 13/12/2026 | [Licence MIT](2026-12-13-licence-mit.md) | Décision | Retenue | Le dépôt public passe sous licence MIT (GPL v3 et absence de licence écartées) |
 | 13/12/2026 | [Diagnostic du LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md) | Résultat | Non concluante | 46 % des bons coups calmes jetés par le LMP le sont parce que les prises perdantes comptent dans le rang ; à confirmer en arène |
 | 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Décision + résultat | Retenue | Déployé (image v24) : 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
 | 11/12/2026 | [Compilation AVX2](2026-12-11-compilation-avx2.md) | Décision + résultat | Retenue | Déployé (image v23) : moteur de production en x86-64-v3 au lieu de v2 : +12,8 % de n/s sur la t2d du bot, comportement identique |

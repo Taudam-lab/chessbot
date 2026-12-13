@@ -247,3 +247,7 @@ docs/decisions/       journal des décisions et des résultats
 VERSIONS.md           historique des versions déployées
 .claude/              sous-agents et skills de développement
 ```
+
+## Licence
+
+Code sous licence [MIT](LICENSE). Les dépendances gardent la leur, notamment [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) (AGPL v3), installé dans l'image Docker, et [python-chess](https://github.com/niklasf/python-chess) (GPL v3), utilisé par `app/` et `tools/`.
