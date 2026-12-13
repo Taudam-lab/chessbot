@@ -398,7 +398,7 @@ void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& 
     }
 }
 
-int Searcher::negamax(int depth, int alpha, int beta, int ply) {
+int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check) {
     ++nodes_;
     check_time();
 
@@ -426,7 +426,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
 
     if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
 
-    const bool in_check = pos_.in_check();
+    const bool in_check = known_check >= 0 ? known_check != 0 : pos_.in_check();
     const int static_eval = in_check ? -INFINITE_SCORE : evaluate(pos_);
 
     // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
@@ -484,15 +484,16 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
         const int new_depth = depth - 1 + extension;
         int score;
         if (index == 0) {
-            score = -negamax(new_depth, -beta, -alpha, ply + 1);
+            score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
             if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet)
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
-            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1);
-            if (reduction && score > alpha) score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1);
-            if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1);
+            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, gives_check);
+            if (reduction && score > alpha)
+                score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1, gives_check);
+            if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
         }
         pos_.unmake_move(m);
 
