@@ -5,9 +5,11 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 13/12/2026 | [Élagage des prises perdantes](2026-12-13-elagage-prises-perdantes.md) | Décision + résultat | Retenue | Déployé (image v27) : prises à échange perdant ignorées en quiescence et près des feuilles : +34 Elo [+17 ; +52] sur 737 parties contre la v25 |
 | 13/12/2026 | [Choix des coups sans tri complet](2026-12-13-vitesse-choix-des-coups.md) | Décision + résultat | Retenue | Déployé (image v26) : +11,4 % de n/s sur la t2d du bot à jeu identique (tri, échec transmis, SCReLU AVX2) |
 | 13/12/2026 | [Licence MIT](2026-12-13-licence-mit.md) | Décision | Retenue | Le dépôt public passe sous licence MIT (GPL v3 et absence de licence écartées) |
-| 13/12/2026 | [Diagnostic du LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md) | Résultat | Non concluante | 46 % des bons coups calmes jetés par le LMP le sont parce que les prises perdantes comptent dans le rang ; à confirmer en arène |
+| 13/12/2026 | [LMR logarithmique](2026-12-13-lmr-logarithmique.md) | Résultat | Non concluante | Formule log + historique + `improving` : +5 Elo [−15 ; +24] sur 585 parties contre la LMR réglée par SPSA (match interrompu) |
+| 13/12/2026 | [Diagnostic du LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md) | Résultat | Écartée | LMP ne comptant que les coups calmes : −23 Elo [−45 ; 0] sur 428 parties (match interrompu), malgré 43 % de nœuds en moins |
 | 12/12/2026 | [Validation du réglage SPSA](2026-12-12-spsa-validation.md) | Décision + résultat | Retenue | Déployé (image v24) : 11 constantes de recherche : +21 Elo [−3 ; +45] en 10+0.1 et +28 [+6 ; +50] en 30+0.3 contre v23, 400 parties chacun |
 | 11/12/2026 | [Compilation AVX2](2026-12-11-compilation-avx2.md) | Décision + résultat | Retenue | Déployé (image v23) : moteur de production en x86-64-v3 au lieu de v2 : +12,8 % de n/s sur la t2d du bot, comportement identique |
 | 11/12/2026 | [Réseau NNUE 512 (net2-512)](2026-12-11-net2-512.md) | Décision + résultat | Retenue | Couche cachée 512, 8 époques sur GPU L4 : +68 Elo [+42 ; +95] contre net2, 400 parties en 10+0.1, même moteur |

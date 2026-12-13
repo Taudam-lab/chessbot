@@ -66,5 +66,9 @@
   {
     "version": "v11-vitesse",
     "since": "2026-12-13T21:19:14.255153+00:00"
+  },
+  {
+    "version": "v12-prises-perdantes",
+    "since": "2026-12-13T22:04:41.739637+00:00"
   }
 ]
