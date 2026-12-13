@@ -4,6 +4,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 namespace chess {
 namespace nnue {
 
@@ -50,6 +54,30 @@ inline const std::int16_t* feature_row(int index) {
 // 32 bits, mais pas la somme complete. On somme donc par blocs de 64 en 32 bits
 // (64 * 255 * 255 * 127 < 2^31), boucle que le compilateur vectorise, puis les
 // blocs en 64 bits.
+#if defined(__AVX2__)
+// Meme calcul, exact, en instructions AVX2 : `madd` multiplie et additionne par
+// paires en une fois, ce que le compilateur ne trouve pas seul. Chaque voie de
+// 32 bits recoit H / 8 termes d'au plus 127 * 255 * 255 : sous 2^31 jusqu'a
+// H = 2048.
+template <int H>
+inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* weights) {
+    static_assert(H % 16 == 0 && H <= 2048, "taille de couche cachee non geree");
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i qa = _mm256_set1_epi16(QA);
+    __m256i sums = zero;
+    for (int i = 0; i < H; i += 16) {
+        __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(values + i));
+        __m256i w = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(weights + i));
+        v = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+        sums = _mm256_add_epi32(sums, _mm256_madd_epi16(_mm256_mullo_epi16(v, w), v));
+    }
+    std::int32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(lanes), sums);
+    std::int64_t sum = 0;
+    for (std::int32_t lane : lanes) sum += lane;
+    return sum;
+}
+#else
 template <int H>
 inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* weights) {
     constexpr int BLOCK = 64;
@@ -66,6 +94,7 @@ inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* w
     }
     return sum;
 }
+#endif
 
 template <int H>
 void refresh_impl(Accumulator& acc, const int* board) {
