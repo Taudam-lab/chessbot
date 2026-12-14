@@ -108,6 +108,7 @@ bool is_draw_by_rule(const Position& pos) {
 Outcome play_game(Searcher& searcher, Rng& rng, const Options& opt, const std::vector<std::string>& openings,
                   std::vector<Record>& records) {
     records.clear();
+    searcher.new_game();
     Position pos;
     if (!openings.empty()) pos.set_fen(openings[rng.next() % openings.size()]);
 

@@ -5,7 +5,7 @@
 //   tool eval                       score d'evaluate() (camp au trait)
 //   tool captures                   verifie generate_captures contre la
 //                                   generation complete filtree : OK / ECART
-//   tool search <prof> [ms] [graine] [reseau]
+//   tool search <prof> [ms] [graine] [reseau] [NOM=valeur ...]
 //                                   meilleur coup, score, profondeur, noeuds,
 //                                   temps (ms) ; ms = 0 : pas de limite de temps ;
 //                                   avec un reseau, evaluation NNUE
@@ -81,6 +81,7 @@ int run_search(int depth, double ms, std::uint64_t seed) {
     Searcher searcher;
     return for_each_fen([&](Position& pos) {
         if (seed) searcher.set_seed(seed);
+        searcher.new_game();  // chaque position se cherche independamment
         SearchLimits limits;
         limits.max_depth = depth;
         limits.soft_ms = limits.hard_ms = ms;
@@ -182,6 +183,15 @@ int main(int argc, char** argv) {
     if (command == "captures") return run_captures();
     if (command == "search" && argc >= 3) {
         if (argc > 5 && !load_network(argv[5])) return 1;
+        for (int i = 6; i < argc; ++i) {
+            const std::string arg = argv[i];
+            const std::size_t equal = arg.find('=');
+            if (equal == std::string::npos ||
+                !set_tune_param(arg.substr(0, equal), std::atoi(arg.c_str() + equal + 1))) {
+                std::fprintf(stderr, "parametre inconnu : %s\n", argv[i]);
+                return 2;
+            }
+        }
         return run_search(std::atoi(argv[2]), argc > 3 ? std::atof(argv[3]) : 0,
                           argc > 4 ? std::strtoull(argv[4], nullptr, 10) : 1);
     }
