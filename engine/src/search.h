@@ -98,6 +98,9 @@ public:
 private:
     struct TTEntry {
         std::uint64_t key;
+        // Recherche qui a ecrit l'entree : une entree d'une autre recherche compte
+        // comme vide. Meme jeu qu'en vidant la table, sans le cout du vidage.
+        std::uint32_t generation;
         std::int32_t score;
         std::int16_t depth;
         std::uint8_t flag;
@@ -137,6 +140,7 @@ private:
     SearchLimits limits_;
     std::vector<TTEntry> tt_;
     std::uint64_t tt_mask_ = 0;
+    std::uint32_t generation_ = 0;
     Move killers_[2 * MAX_PLY + 8][2];
     int history_[2][64][64];
     // Historique de continuation : valeur d'un coup calme (piece, arrivee)

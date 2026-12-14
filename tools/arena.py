@@ -264,16 +264,32 @@ def _play_spec(bot_a, bot_b, spec: _GameSpec, max_plies: int, time_control) -> G
     return _play_game(white, black, max_plies, time_control, spec.opening)
 
 
+def _uci_option(text: str) -> tuple[str, str]:
+    """`Hash=256` : option UCI envoyee au demarrage du moteur."""
+    name, equal, value = text.partition("=")
+    if not (name and equal and value):
+        raise argparse.ArgumentTypeError(f"option invalide : {text!r} (attendu par exemple : Hash=256)")
+    return name, value
+
+
 def _resolve_bot(
-    name: str, eval_path: str | None = None, book_path: str | None = None, book_select: str = "weighted"
+    name: str,
+    eval_path: str | None = None,
+    book_path: str | None = None,
+    book_select: str = "weighted",
+    options: tuple[tuple[str, str], ...] = (),
 ):
     """Bot du registre, avec au besoin une evaluation reglee a la place de la
-    sienne et un livre d'ouvertures. None si le nom est inconnu."""
+    sienne, des options UCI et un livre d'ouvertures. None si le nom est inconnu."""
     bot = get_bot(name)
+    if bot is not None and options:
+        if not hasattr(bot, "options"):
+            raise SystemExit(f"{name} n'est pas un moteur UCI : pas d'options a lui passer")
+        bot = replace(bot, options={**bot.options, **dict(options)})
     if bot is not None and book_path is not None:
         if not os.path.exists(book_path):
             raise SystemExit(f"Livre introuvable : {book_path}")
-        return BookBot(_resolve_bot(name, eval_path), book_path, book_select)
+        return BookBot(_resolve_bot(name, eval_path, options=options), book_path, book_select)
     if bot is None or eval_path is None:
         return bot
     if hasattr(bot, "options") and eval_path.endswith(".bin"):
@@ -300,12 +316,14 @@ def _play_spec_by_name(
     book_b: str | None = None,
     book_select_a: str = "weighted",
     book_select_b: str = "weighted",
+    options_a: tuple[tuple[str, str], ...] = (),
+    options_b: tuple[tuple[str, str], ...] = (),
 ) -> tuple[_GameSpec, GameResult]:
     """Point d'entree d'un worker. Les bots sont retrouves par leur nom : seuls
     des noms, des chemins et des resultats traversent la frontiere entre
     process."""
-    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
-    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
+    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a, options_a)
+    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b, options_b)
     try:
         return spec, _play_spec(bot_a, bot_b, spec, max_plies, time_control)
     finally:
@@ -377,9 +395,11 @@ def run_match(
     book_select_b: str = "weighted",
     opening_prefix: str | None = None,
     start_moves: str | None = None,
+    options_a: tuple[tuple[str, str], ...] = (),
+    options_b: tuple[tuple[str, str], ...] = (),
 ) -> _Score:
-    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a)
-    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b)
+    bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a, options_a)
+    bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b, options_b)
     if bot_a is None:
         raise SystemExit(f"Bot inconnu : {name_a}")
     if bot_b is None:
@@ -404,7 +424,7 @@ def run_match(
         futures = [
             pool.submit(
                 _play_spec_by_name, name_a, name_b, spec, max_plies, time_control, eval_a, eval_b, book_a, book_b,
-                book_select_a, book_select_b,
+                book_select_a, book_select_b, options_a, options_b,
             )
             for spec in _game_specs(games, openings, opening_prefix, start_moves)
         ]
@@ -414,10 +434,17 @@ def run_match(
     return score
 
 
-def _label(name: str, eval_path: str | None, book_path: str | None, book_select: str = "weighted") -> str:
+def _label(
+    name: str,
+    eval_path: str | None,
+    book_path: str | None,
+    book_select: str = "weighted",
+    options: tuple[tuple[str, str], ...] = (),
+) -> str:
     extras = [os.path.basename(path) for path in (eval_path, book_path) if path is not None]
     if book_path is not None:
         extras[-1] += f" {book_select}"
+    extras += [f"{option}={value}" for option, value in options]
     return f"{name}[{', '.join(extras)}]" if extras else name
 
 
@@ -458,6 +485,14 @@ def main() -> None:
             help=f"Choix du coup dans le livre de {side.upper()} : tirage pondere ou coup de plus gros poids "
             "(defaut : %(default)s)",
         )
+        parser.add_argument(
+            f"--option-{side}",
+            type=_uci_option,
+            action="append",
+            default=[],
+            metavar="NOM=VALEUR",
+            help=f"Option UCI du moteur {side.upper()}, repetable (ex. Hash=256)",
+        )
     args = parser.parse_args()
     if args.opening_prefix and not args.openings:
         parser.error("--opening-prefix demande --openings")
@@ -475,8 +510,9 @@ def main() -> None:
             workers = max_workers
 
     cadence = f"pendule {args.tc}" if args.tc is not None else "budget fixe par coup"
-    label_a = _label(args.bot_a, args.eval_a, args.book_a, args.book_select_a)
-    label_b = _label(args.bot_b, args.eval_b, args.book_b, args.book_select_b)
+    options_a, options_b = tuple(args.option_a), tuple(args.option_b)
+    label_a = _label(args.bot_a, args.eval_a, args.book_a, args.book_select_a, options_a)
+    label_b = _label(args.bot_b, args.eval_b, args.book_b, args.book_select_b, options_b)
     print(
         f"{label_a} (A) contre {label_b} (B) : {args.games} parties, {cadence}, "
         f"{'ouvertures du livre' if args.openings else 'position initiale'}"
@@ -486,7 +522,7 @@ def main() -> None:
     score = run_match(
         args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
         args.eval_a, args.eval_b, args.book_a, args.book_b, args.book_select_a, args.book_select_b,
-        args.opening_prefix, args.start_moves,
+        args.opening_prefix, args.start_moves, options_a, options_b,
     )
 
     total = score.wins_a + score.wins_b + score.draws

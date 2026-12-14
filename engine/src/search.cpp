@@ -307,7 +307,7 @@ void Searcher::check_time() {
 
 Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
     TTEntry& entry = tt_[key & tt_mask_];
-    return entry.key == key ? &entry : nullptr;
+    return entry.key == key && entry.generation == generation_ ? &entry : nullptr;
 }
 
 bool Searcher::is_draw() const {
@@ -408,7 +408,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     ponder_search_ = pondering_;
     ponderhit_ms_ = -1;
     ponder_stop_ = false;
-    std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
+    ++generation_;  // toute la table redevient vide (0 : entree jamais ecrite)
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
         for (auto& by_to : by_from)
@@ -706,7 +706,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         update_correction(best_score - static_eval, depth);
 
     TTEntry& slot = tt_[key & tt_mask_];
-    slot = TTEntry{key, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
+    slot = TTEntry{key, generation_, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
     return best_score;
 }
 

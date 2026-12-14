@@ -95,7 +95,8 @@ ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Commit introuvable : $REF" >&2; exit 2; }
 
-NAME=$TOOL-$(date +%Y%m%d-%H%M%S)
+# Un nom de VM n'accepte pas les « _ ».
+NAME=${TOOL//_/-}-$(date +%Y%m%d-%H%M%S)
 LOG_LOCAL=data/$NAME.log
 WORK=$(mktemp -d)
 mkdir -p data
