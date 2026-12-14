@@ -12,7 +12,8 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   killers, historique, quiescence avec delta pruning, gestion du temps a deux
   limites, ponder. Un seul thread de recherche. Les mesures de chaque elagage
   sont dans `VERSIONS.md`.
-- **Evaluation NNUE** : reseau `768 -> Hx2 -> 1` (SCReLU, entiers 16 bits), H = 256
+- **Evaluation NNUE** : reseau `768 -> Hx2 -> B` (SCReLU, entiers 16 bits), B = 1 ou
+  une sortie par tranche de nombre de pieces, H = 256
   ou 512, lu dans l'en-tete du fichier. Le reseau en production est
   `lichess-bot-service/net2-512.bin`.
 - **Evaluation classique**, utilisee quand aucun reseau n'est charge : identique
