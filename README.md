@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v12-prises-perdantes` (image `v27`, depuis le 13/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v13-correction-singulieres` (image `v28`, depuis le 14/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -45,6 +45,7 @@ Où trouver quoi :
 | v10 | constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
 | v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
 | v12 | élagage des prises perdantes | +34 [+17 ; +52] |
+| v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 

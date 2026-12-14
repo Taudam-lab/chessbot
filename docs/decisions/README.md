@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 14/12/2026 | [Correction et singulières](2026-12-14-correction-continuation-singulieres.md) | Décision + résultat | Retenue | Déployé (image v28) : historique de correction + extensions singulières : +70 Elo [+48 ; +92] sur 500 parties contre la v27 ; historique de continuation écarté (−3 [−25 ; +18]) |
 | 13/12/2026 | [Élagage des prises perdantes](2026-12-13-elagage-prises-perdantes.md) | Décision + résultat | Retenue | Déployé (image v27) : prises à échange perdant ignorées en quiescence et près des feuilles : +34 Elo [+17 ; +52] sur 737 parties contre la v25 |
 | 13/12/2026 | [Choix des coups sans tri complet](2026-12-13-vitesse-choix-des-coups.md) | Décision + résultat | Retenue | Déployé (image v26) : +11,4 % de n/s sur la t2d du bot à jeu identique (tri, échec transmis, SCReLU AVX2) |
 | 13/12/2026 | [Licence MIT](2026-12-13-licence-mit.md) | Décision | Retenue | Le dépôt public passe sous licence MIT (GPL v3 et absence de licence écartées) |

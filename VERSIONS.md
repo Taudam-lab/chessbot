@@ -26,6 +26,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v11-historique` | 13/12/2026 (image `v25`, tag 20:32 UTC) | Pénalité d'historique + mise à jour gravity pour l'ordre des coups calmes, par-dessus la `v10-spsa`. +10 Elo [−4 ; +23] en arène contre le moteur de la `v24` (1 200 parties en 10+0.1) : gain probable, pas démontré | – | – |
 | `v11-vitesse` | 13/12/2026 (image `v26`, tag 21:19 UTC) | Même jeu que la `v11-historique`, +11,4 % de n/s sur la VM du bot : choix des coups sans tri complet, échec transmis au fils, SCReLU en AVX2. Pas de match d'arène (recherche identique) | – | – |
 | `v12-prises-perdantes` | 13/12/2026 (image `v27`, tag 22:04 UTC) | Élagage des prises perdantes (échange statique) en quiescence et dans les 4 derniers demi-coups, par-dessus la `v11-vitesse`. +34 Elo [+17 ; +52] en arène contre le moteur de la `v25` (737 parties en 10+0.1) | – | – |
+| `v13-correction-singulieres` | 14/12/2026 (image `v28`, tag 20:09 UTC) | Historique de correction de l'éval statique et extensions singulières (dès la profondeur 8), par-dessus la `v12-prises-perdantes`. +70 Elo [+48 ; +92] en arène contre le moteur de la `v27` (500 parties en 10+0.1) | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -66,6 +67,7 @@ ci-dessous a disparu le 23/11/2026.
 | 13/12 | `v25` (commit `d3549b3`) | Version `v11-historique` : pénalité d'historique + gravity, sinon identique à la `v24`. Retour arrière : image `v24` |
 | 13/12 | `v26` (commit `dcc3a71`) | Version `v11-vitesse` : moteur plus rapide, recherche identique à la `v25`. Retour arrière : image `v25` |
 | 13/12 | `v27` (commit `15f5fe8`) | Version `v12-prises-perdantes` : élagage des prises perdantes, sinon identique à la `v26`. Retour arrière : image `v26` |
+| 14/12 | `v28` (commit `3ce37f3`) | Version `v13-correction-singulieres` : historique de correction + extensions singulières, sinon identique à la `v27`. Retour arrière : image `v27` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
