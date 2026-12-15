@@ -25,6 +25,12 @@
 # journal, recopie localement a chaque point d'avancement, garde les parties
 # deja jouees.
 #
+# Portable eteint : avec --detach, le script rend la main des que la premiere
+# partie est jouee (ou apres 8 min d'attente) et ne supprime plus la VM, que sa
+# propre fermeture supprimerait sinon. Le match continue seul ; GCP supprime la
+# VM apres --max-run, a regler un peu au-dessus de la duree prevue. Avec
+# --bucket, le journal reste lisible dans GCS apres la suppression.
+#
 # Usage (Git Bash, depuis n'importe ou dans le depot) :
 #   tools/gcp_arena.sh [options] -- <arguments de tools.arena>
 #   tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp --tc 60+1 --openings --games 400
@@ -38,6 +44,7 @@
 #   --ref REF        commit du moteur de reference `cpp` (defaut : HEAD)
 #   --max-run DUREE  duree de vie maximale de la VM (defaut : 6h)
 #   --keep           ne pas supprimer la VM a la fin (pour deboguer)
+#   --detach         rendre la main une fois le match lance (le portable peut s'eteindre)
 #   --tool NOM       module lance a la place de tools.arena (ex. spsa : reglage
 #                    SPSA, tools/spsa.py) ; il recoit aussi --workers
 #   --bucket gs://B/P  la VM y depose aussi son journal toutes les 10 min
@@ -57,6 +64,7 @@ MACHINE=c2d-highcpu-16
 MAX_RUN=6h
 REF=HEAD
 KEEP=0
+DETACH=0
 TOOL=arena
 BUCKET=
 SERVICE_ACCOUNT=
@@ -73,6 +81,7 @@ while [[ $# -gt 0 ]]; do
     --ref) REF=$2; shift 2 ;;
     --max-run) MAX_RUN=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --detach) DETACH=1; shift ;;
     --tool) TOOL=$2; shift 2 ;;
     --bucket) BUCKET=${2%/}; shift 2 ;;
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
@@ -196,7 +205,10 @@ fi
 # --- 2. VM. La suppression est garantie par le trap, et par GCP apres MAX_RUN.
 cleanup() {
   status=$?
-  if [[ -n ${CREATED:-} ]]; then
+  if [[ -n ${CREATED:-} && -n ${DETACHED:-} ]]; then
+    fetch_log
+    echo "VM $NAME laissee en marche : suppression par GCP apres $MAX_RUN${BUCKET:+, journal dans $BUCKET/$NAME/}"
+  elif [[ -n ${CREATED:-} ]]; then
     fetch_log
     if [[ $KEEP -eq 1 ]]; then
       echo "VM conservee (--keep) : gcloud compute instances delete $NAME --zone $ZONE --project $PROJECT"
@@ -234,7 +246,9 @@ done
 vm_ssh "setsid nohup bash run.sh > /dev/null 2>&1 < /dev/null &"
 echo "Match lance. Journal local : $LOG_LOCAL (recopie toutes les $((POLL_SECONDS / 60)) min)"
 
-# --- 4. Suivi jusqu'a la fin du match.
+# --- 4. Suivi jusqu'a la fin du match (avec --detach : jusqu'a la premiere partie).
+[[ $DETACH -eq 1 ]] && POLL_SECONDS=30
+STARTED=$SECONDS
 while true; do
   sleep "$POLL_SECONDS"
   # Seul un "was not found" prouve que la VM n'existe plus. Toute autre erreur
@@ -256,6 +270,11 @@ while true; do
   [[ -n $state ]] || state="ssh ?|?|"
   IFS='|' read -r status games last <<<"$state"
   echo "$(date +%H:%M) : ${games:-?} parties jouees${last:+ ($last)}"
+  if [[ $DETACH -eq 1 && $status == running ]] && { [[ $games =~ ^[0-9]+$ && $games -gt 0 ]] || (( SECONDS - STARTED > 480 )); }; then
+    [[ $games =~ ^[0-9]+$ && $games -gt 0 ]] && tail -n 3 "$LOG_LOCAL" 2>/dev/null
+    DETACHED=1
+    exit 0
+  fi
   if [[ $status != running && $status != "ssh ?" ]]; then
     echo
     tail -n 14 "$LOG_LOCAL" 2>/dev/null || true
