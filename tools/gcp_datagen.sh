@@ -17,6 +17,10 @@
 # Garde-fous de cout : la VM est supprimee a la fin du script (meme sur erreur
 # ou Ctrl+C), et GCP la supprime de toute facon apres --hours + 1 h.
 #
+# Portable eteint : avec --detach (et --bucket), le script rend la main des que
+# des positions sont ecrites (ou apres 8 min) et ne supprime plus la VM, que sa
+# propre fermeture supprimerait sinon. GCP la supprime apres --hours + 1 h.
+#
 # Usage (Git Bash, depuis n'importe ou dans le depot) :
 #   tools/gcp_datagen.sh [options] [-- <arguments de datagen>]
 #   tools/gcp_datagen.sh --hours 4 -- --nodes 5000
@@ -37,6 +41,7 @@
 #   --service-account SA  compte de service de la VM (sinon : aucun)
 #   --no-fetch            ne pas rapatrier les tranches sur le portable (avec --bucket)
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
+#   --detach              rendre la main une fois la generation lancee (demande --bucket)
 #   --dry-run             preparer le paquet et afficher le script distant, sans creer de VM
 #   -y, --yes             ne pas demander de confirmation
 set -euo pipefail
@@ -48,6 +53,7 @@ HOURS=4
 CHUNK_MINUTES=30
 SEED_BASE=$(date +%s)00000
 KEEP=0
+DETACH=0
 YES=0
 DRY_RUN=0
 POLL_SECONDS=300
@@ -70,6 +76,7 @@ while [[ $# -gt 0 ]]; do
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
     --no-fetch) FETCH=0; shift ;;
     --keep) KEEP=1; shift ;;
+    --detach) DETACH=1; FETCH=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -y|--yes) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -81,7 +88,7 @@ DATAGEN_ARGS=("$@")
 [[ $HOURS =~ ^[0-9]+$ && $HOURS -ge 1 ]] || { echo "--hours : nombre entier d'heures attendu" >&2; exit 2; }
 [[ -z $BUCKET || ( $BUCKET == gs://* && -n $SERVICE_ACCOUNT ) ]] \
   || { echo "--bucket : gs://BUCKET[/PREFIXE] attendu, avec --service-account" >&2; exit 2; }
-[[ $FETCH -eq 1 || -n $BUCKET ]] || { echo "--no-fetch sans --bucket : les donnees seraient perdues" >&2; exit 2; }
+[[ $FETCH -eq 1 || -n $BUCKET ]] || { echo "--no-fetch ou --detach sans --bucket : les donnees seraient perdues" >&2; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
@@ -197,7 +204,9 @@ mkdir -p "$OUT_LOCAL"
 # --- 2. VM. La suppression est garantie par le trap, et par GCP apres MAX_RUN.
 cleanup() {
   status=$?
-  if [[ -n ${CREATED:-} ]]; then
+  if [[ -n ${CREATED:-} && -n ${DETACHED:-} ]]; then
+    echo "VM $NAME laissee en marche : tranches dans $BUCKET/$NAME/, suppression par GCP apres $MAX_RUN"
+  elif [[ -n ${CREATED:-} ]]; then
     fetch_chunks
     if [[ $KEEP -eq 1 ]]; then
       echo "VM conservee (--keep) : gcloud compute instances delete $NAME --zone $ZONE --project $PROJECT"
@@ -236,9 +245,16 @@ vm_ssh "setsid nohup bash run.sh > /dev/null 2>&1 < /dev/null &"
 echo "Generation lancee. Point toutes les $((POLL_SECONDS / 60)) min."
 
 # --- 4. Suivi : une ligne "statut|positions des tranches finies|positions en cours|tranches|derniere ligne".
+[[ $DETACH -eq 1 ]] && POLL_SECONDS=60
+STARTED=$SECONDS
 while true; do
   sleep "$POLL_SECONDS"
-  if ! gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" >/dev/null 2>&1; then
+  # Seul un "was not found" prouve que la VM n'existe plus (cf. gcp_arena.sh).
+  if ! described=$(gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" 2>&1); then
+    if [[ $described != *"was not found"* ]]; then
+      echo "$(date +%H:%M) : GCP injoignable, nouvel essai dans $((POLL_SECONDS / 60)) min"
+      continue
+    fi
     echo "La VM a disparu (reprise par Google ou duree maximale atteinte). Tranches rapatriees : $OUT_LOCAL/" >&2
     CREATED=
     exit 1
@@ -249,6 +265,10 @@ while true; do
   IFS='|' read -r status done_pos running_pos chunks last <<<"$state"
   fetch_chunks
   echo "$(date +%H:%M) : ${done_pos:-?} positions dans ${chunks:-?} tranches finies, ${running_pos:-?} en cours${last:+ ($last)}"
+  if [[ $DETACH -eq 1 && $status == running ]] && { [[ $running_pos =~ ^[0-9]+$ && $running_pos -gt 0 ]] || (( SECONDS - STARTED > 480 )); }; then
+    DETACHED=1
+    exit 0
+  fi
   if [[ $status != running && $status != "ssh ?" ]]; then
     if [[ $status != 0 ]]; then
       echo "La generation s'est terminee en erreur ($status). Voir setup.log sur la VM (--keep pour la garder)." >&2
