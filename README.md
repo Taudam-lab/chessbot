@@ -20,7 +20,7 @@ Où trouver quoi :
 **Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un seul cœur.
 
 - approfondissement itératif (un coup jouable à tout instant) et recherche à fenêtre nulle (PVS) ;
-- table de transposition (16 Mo par défaut, vidée à chaque coup) ;
+- table de transposition (256 Mo en production, 16 par défaut ; chaque recherche repart d'une table vide) ;
 - tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, heuristique d'historique ;
 - élagages : reverse futility, futility, null move adaptatif, Late Move Reductions ;
 - extension d'échec, quiescence avec delta pruning ;
@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v13-correction-singulieres` (image `v28`, depuis le 14/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v14-hash-256` (image `v29`, depuis le 14/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -46,6 +46,7 @@ Où trouver quoi :
 | v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
 | v12 | élagage des prises perdantes | +34 [+17 ; +52] |
 | v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
+| v14 | table de transposition de 256 Mo au lieu de 16 | +52 [+16 ; +90] en 60+1, provisoire (114 parties sur 400) |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
