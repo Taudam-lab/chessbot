@@ -82,5 +82,9 @@
   {
     "version": "v15-sorties-par-phase",
     "since": "2026-12-15T22:07:08.295400+00:00"
+  },
+  {
+    "version": "v16-donnees-gen3",
+    "since": "2026-12-19T10:56:13.536174+00:00"
   }
 ]

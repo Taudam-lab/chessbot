@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v15-sorties-par-phase` (image `v30`, depuis le 15/12/2026) : réseau `net2-512-s8`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v16-donnees-gen3` (image `v31`, depuis le 19/12/2026) : réseau `net23-512-s8` (données jouées par le moteur lui-même), constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -48,6 +48,7 @@ Où trouver quoi :
 | v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
 | v14 | table de transposition de 256 Mo au lieu de 16 | +52 [+16 ; +90] en 60+1, provisoire (114 parties sur 400) |
 | v15 | 8 sorties du réseau selon le nombre de pièces (`net2-512-s8`) | +13 [+3 ; +24] |
+| v16 | réseau `net23-512-s8`, entraîné aussi sur des parties du moteur actuel (gen 3) | +68 [+54 ; +82] |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
@@ -66,10 +67,10 @@ Moteur C++ (g++ et make ; sous Windows, MinGW et `mingw32-make`) :
 
 ```bash
 cd engine && make && cd ..
-python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net2-512-s8.bin --bot-b hard --games 10
+python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net23-512-s8.bin --bot-b hard --games 10
 ```
 
-`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net2-512-s8.bin`.
+`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net23-512-s8.bin`.
 
 ### Les bots de l'arène
 
@@ -149,7 +150,7 @@ Un changement de la recherche ou du réseau se juge en arène, à temps égal, a
 ```bash
 # cpp = engine/ au dernier commit, cpp-dev = engine/ de l'arbre de travail, même réseau des deux côtés
 bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp \
-  --eval-a lichess-bot-service/net2-512-s8.bin --eval-b lichess-bot-service/net2-512-s8.bin \
+  --eval-a lichess-bot-service/net23-512-s8.bin --eval-b lichess-bot-service/net23-512-s8.bin \
   --tc 10+0.1 --openings --games 400
 ```
 
@@ -173,7 +174,9 @@ bash tools/gcp_train.sh --name net3 -- --hidden 512 --epochs 8 --shuffle-files 3
 | `net1` | 256 | 48,9 M de positions, jouées avec l'évaluation classique | 6 |
 | `net2` | 256 | 600 M de positions, jouées avec `net1` | 4 |
 | `net2-512` | 512 | les mêmes que `net2` | 8 |
-| `net2-512-s8` (en production) | 512, 8 sorties | les mêmes que `net2` | 8 |
+| `net2-512-s8` | 512, 8 sorties | les mêmes que `net2` | 8 |
+| `net3-512-s8` | 512, 8 sorties | 661 M de positions (gen 3), jouées avec `net2-512-s8` | 8 |
+| `net23-512-s8` (en production) | 512, 8 sorties | gen 2 + gen 3 : 1,26 milliard de positions | 8 |
 
 ## Outils
 
@@ -234,7 +237,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 
 ```
 engine/               moteur C++ (production)
-lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net2-512-s8.bin
+lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23-512-s8.bin
   gcp/                construction (Cloud Build) et démarrage de la VM
 app/
   uci.py              pont UCI du moteur Python

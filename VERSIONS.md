@@ -29,6 +29,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v13-correction-singulieres` | 14/12/2026 (image `v28`, tag 20:09 UTC) | Historique de correction de l'éval statique et extensions singulières (dès la profondeur 8), par-dessus la `v12-prises-perdantes`. +70 Elo [+48 ; +92] en arène contre le moteur de la `v27` (500 parties en 10+0.1) | – | – |
 | `v14-hash-256` | 14/12/2026 (image `v29`, tag 22:12 UTC) | Table de transposition de 256 Mo au lieu de 16, non vidée entre les recherches ; sinon jeu identique à la `v13-correction-singulieres`. +52 Elo [+16 ; +90] en arène contre la `v28` en 60+1, résultat provisoire (114 parties sur 400) | – | – |
 | `v15-sorties-par-phase` | 15/12/2026 (image `v30`, tag 22:07 UTC) | Réseau `net2-512-s8` : mêmes données et couche cachée que `net2-512`, mais 8 sorties selon le nombre de pièces ; moteur de la `v14-hash-256`. +13 [+3 ; +24] Elo en arène contre `net2-512` en 10+0.1 (2 054 parties) | – | – |
+| `v16-donnees-gen3` | 19/12/2026 (image `v31`, tag 10:56 UTC) | Réseau `net23-512-s8` : même architecture que `net2-512-s8`, entraîné sur la gen 2 et la gen 3 (661 M de positions jouées par la `v15` avec `net2-512-s8`) ; moteur de la `v15`. +68 [+54 ; +82] Elo en arène contre `net2-512-s8` en 10+0.1 (1 200 parties) | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -72,6 +73,7 @@ ci-dessous a disparu le 23/11/2026.
 | 14/12 | `v28` (commit `3ce37f3`) | Version `v13-correction-singulieres` : historique de correction + extensions singulières, sinon identique à la `v27`. Retour arrière : image `v27` |
 | 14/12 | `v29` (commit `c4aa5f4`) | Version `v14-hash-256` : `Hash: 256` et table non vidée entre les recherches, sinon identique à la `v28`. Retour arrière : image `v28` |
 | 15/12 | `v30` (commit `418205e`) | Version `v15-sorties-par-phase` : réseau `net2-512-s8` (format 2, illisible par les images `v29` et antérieures). Retour arrière : image `v29`, qui contient son propre réseau |
+| 19/12 | `v31` (commit `34dba81`) | Version `v16-donnees-gen3` : réseau `net23-512-s8`. Retour arrière : image `v30` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
