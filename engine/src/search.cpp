@@ -31,6 +31,19 @@ enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 int NULL_MOVE_MIN_DEPTH = 2;
 int NULL_MOVE_BASE_REDUCTION = 2;
 int NULL_MOVE_DEPTH_DIVISOR = 4;
+// Un demi-coup de reduction en plus par tranche de NULL_MOVE_EVAL_DIVISOR
+// centipions d'avance sur beta, 3 au plus (0 : desactive). Seul : +20 Elo
+// [+6 ; +34] contre la v31 (883 parties en 10+0.1).
+int NULL_MOVE_EVAL_DIVISOR = 200;
+constexpr int NULL_MOVE_EVAL_MAX = 3;
+// TT_EVAL = 1 : pour la reverse futility et le null move, le score de la table
+// remplace l'eval statique quand sa borne la contredit (0 : desactive). Pas
+// d'effet net sur les noeuds a profondeur fixe : non essaye en arene.
+int TT_EVAL = 0;
+// TT_KEEP_MOVE = 1 : quand aucun coup n'atteint alpha, la table garde le coup
+// qu'elle avait deja : le « meilleur » des coups refutes ne vaut rien. Seul :
+// +21 Elo [+6 ; +36] contre la v31 (870 parties en 10+0.1).
+int TT_KEEP_MOVE = 1;
 // Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
 int RFP_MAX_DEPTH = 6;
 int RFP_MARGIN = 71;
@@ -593,11 +606,13 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     Move tt_move = NO_MOVE;
     int tt_score = 0, tt_depth = -1;
     bool tt_lower = false;  // le score de la table est exact ou un minorant
+    bool tt_upper = false;  // le score de la table est exact ou un majorant
     if (const TTEntry* entry = probe(key)) {
         tt_move = entry->move;
         tt_score = from_tt_score(entry->score, ply);
         tt_depth = entry->depth;
         tt_lower = entry->flag != UPPER;
+        tt_upper = entry->flag != LOWER;
         // Le score de la table vaut pour tous les coups, pas sans `excluded`.
         if (entry->depth >= depth && excluded == NO_MOVE) {
             int score = from_tt_score(entry->score, ply);
@@ -619,19 +634,27 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
 
     const bool in_check = known_check >= 0 ? known_check != 0 : pos_.in_check();
     const int static_eval = in_check ? -INFINITE_SCORE : corrected_eval();
+    // Estimation pour la reverse futility et le null move : le score de la table
+    // vient d'une recherche, il est plus fiable dans le sens que sa borne garantit.
+    int eval = static_eval;
+    if (TT_EVAL && !in_check && tt_depth >= 0 && std::abs(tt_score) < MATE_THRESHOLD &&
+        (tt_score > eval ? tt_lower : tt_upper))
+        eval = tt_score;
 
     // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
     // camp au trait resterait au-dessus de beta.
     if (!pv && !in_check && excluded == NO_MOVE && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
-        static_eval - RFP_MARGIN * depth >= beta)
-        return static_eval;
+        eval - RFP_MARGIN * depth >= beta)
+        return eval;
 
     // Null move : on cede le trait. Hors PV, interdit en echec, inutile si
     // l'eval statique est deja sous beta, et desactive quand le camp au trait
     // n'a que des pions (zugzwang).
     if (!pv && depth >= NULL_MOVE_MIN_DEPTH && !in_check && excluded == NO_MOVE && beta < MATE_THRESHOLD &&
-        static_eval >= beta && pos_.has_non_pawn_material()) {
-        const int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
+        eval >= beta && pos_.has_non_pawn_material()) {
+        int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
+        if (NULL_MOVE_EVAL_DIVISOR)
+            reduction += std::min((eval - beta) / NULL_MOVE_EVAL_DIVISOR, NULL_MOVE_EVAL_MAX);
         moved_[ply] = -1;
         pos_.make_null_move();
         int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
@@ -766,6 +789,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         (flag == UPPER ? best_score <= static_eval : best_score > static_eval && !is_capture(best_move)))
         update_correction(best_score - static_eval, depth);
 
+    if (TT_KEEP_MOVE && flag == UPPER && tt_move != NO_MOVE) best_move = tt_move;
     TTEntry& slot = tt_[key & tt_mask_];
     slot = TTEntry{key, generation_, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
     return best_score;
@@ -837,6 +861,9 @@ const std::vector<TuneParam>& tune_params() {
         {"NULL_MOVE_MIN_DEPTH", &NULL_MOVE_MIN_DEPTH, 1, 8},
         {"NULL_MOVE_BASE_REDUCTION", &NULL_MOVE_BASE_REDUCTION, 1, 6},
         {"NULL_MOVE_DEPTH_DIVISOR", &NULL_MOVE_DEPTH_DIVISOR, 2, 12},
+        {"NULL_MOVE_EVAL_DIVISOR", &NULL_MOVE_EVAL_DIVISOR, 0, 1000},
+        {"TT_EVAL", &TT_EVAL, 0, 1},
+        {"TT_KEEP_MOVE", &TT_KEEP_MOVE, 0, 1},
         {"RFP_MAX_DEPTH", &RFP_MAX_DEPTH, 1, 12},
         {"RFP_MARGIN", &RFP_MARGIN, 10, 300},
         {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
