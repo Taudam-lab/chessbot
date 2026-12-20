@@ -78,21 +78,21 @@ int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
 // Historique dans la LMR : la reduction baisse d'un demi-coup par tranche de
 // LMR_HIST_DIVISOR d'historique favorable, monte d'autant s'il est mauvais
-// (0 : desactive).
+// (0 : desactive). A 8192 : -7 Elo [-20 ; +6], ecarte.
 int LMR_HIST_DIVISOR = 0;
 constexpr int LMR_MAX_REDUCTION = 4;
 // Fenetres d'aspiration : a partir de ASPIRATION_MIN_DEPTH, la racine est
 // cherchee dans [score precedent - delta ; + delta], fenetre doublee a chaque
-// echec (delta 0 : desactive, fenetre infinie).
-int ASPIRATION_DELTA = 0;
+// echec (delta 0 : desactive, fenetre infinie). Seules : +31 Elo [+12 ; +51].
+int ASPIRATION_DELTA = 25;
 int ASPIRATION_MIN_DEPTH = 5;
 // Reduction iterative interne (IIR) : sans coup de la table, la position n'a
 // sans doute pas ete cherchee, on la cherche un demi-coup moins profond a
-// partir de IIR_MIN_DEPTH (0 : desactive).
-int IIR_MIN_DEPTH = 0;
+// partir de IIR_MIN_DEPTH (0 : desactive). Seule : +38 Elo [+17 ; +60].
+int IIR_MIN_DEPTH = 4;
 // Elagage par l'historique : pres des feuilles, hors PV, un coup calme dont
 // l'historique est sous -HIST_PRUNE_MARGIN par demi-coup n'est pas cherche
-// (profondeur 0 : desactive).
+// (profondeur 0 : desactive). A 3 : -27 Elo [-49 ; -5], ecarte.
 int HIST_PRUNE_DEPTH = 0;
 int HIST_PRUNE_MARGIN = 2000;
 
