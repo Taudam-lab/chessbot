@@ -63,6 +63,25 @@ int SINGULAR_MARGIN = 2;
 int SINGULAR_DOUBLE_MARGIN = 20;
 int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
+// Historique dans la LMR : la reduction baisse d'un demi-coup par tranche de
+// LMR_HIST_DIVISOR d'historique favorable, monte d'autant s'il est mauvais
+// (0 : desactive).
+int LMR_HIST_DIVISOR = 0;
+constexpr int LMR_MAX_REDUCTION = 4;
+// Fenetres d'aspiration : a partir de ASPIRATION_MIN_DEPTH, la racine est
+// cherchee dans [score precedent - delta ; + delta], fenetre doublee a chaque
+// echec (delta 0 : desactive, fenetre infinie).
+int ASPIRATION_DELTA = 0;
+int ASPIRATION_MIN_DEPTH = 5;
+// Reduction iterative interne (IIR) : sans coup de la table, la position n'a
+// sans doute pas ete cherchee, on la cherche un demi-coup moins profond a
+// partir de IIR_MIN_DEPTH (0 : desactive).
+int IIR_MIN_DEPTH = 0;
+// Elagage par l'historique : pres des feuilles, hors PV, un coup calme dont
+// l'historique est sous -HIST_PRUNE_MARGIN par demi-coup n'est pas cherche
+// (profondeur 0 : desactive).
+int HIST_PRUNE_DEPTH = 0;
+int HIST_PRUNE_MARGIN = 2000;
 
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
@@ -441,7 +460,29 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         Move move = NO_MOVE;
         int score = 0;
         try {
-            search_root(depth, best_move, move, score);
+            int delta = ASPIRATION_DELTA;
+            const bool aspiration =
+                delta > 0 && depth >= ASPIRATION_MIN_DEPTH && std::abs(result.score) < MATE_THRESHOLD;
+            int alpha = aspiration ? std::max(result.score - delta, -INFINITE_SCORE) : -INFINITE_SCORE;
+            int beta = aspiration ? std::min(result.score + delta, INFINITE_SCORE) : INFINITE_SCORE;
+            Move first = best_move;  // coup cherche en premier a la racine
+            for (;;) {
+                search_root(depth, first, alpha, beta, move, score);
+                // Score hors de la fenetre : ce n'est qu'une borne, on
+                // elargit du cote de l'echec et on recommence.
+                if (score <= alpha && alpha > -INFINITE_SCORE) {
+                    alpha = std::max(score - delta, -INFINITE_SCORE);
+                } else if (score >= beta && beta < INFINITE_SCORE) {
+                    beta = std::min(score + delta, INFINITE_SCORE);
+                    // Le coup qui depasse beta est meilleur que l'ancien : on
+                    // le cherche en premier a la recherche suivante.
+                    first = move;
+                } else {
+                    break;
+                }
+                delta *= 2;
+                if (delta > 1000) alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+            }
         } catch (const TimeUp&) {
             // Iteration incomplete : les coups deja explores l'ont ete a cette
             // profondeur et le meilleur precedent passait en premier.
@@ -498,7 +539,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     return result;
 }
 
-void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& best_score) {
+void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score) {
     MoveList moves;
     generate_legal(pos_, moves);
 
@@ -509,7 +550,6 @@ void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& 
     for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], previous_best, 0);
     sort_moves(moves, scores);
 
-    int alpha = -INFINITE_SCORE;
     best_move = NO_MOVE;
     best_score = -INFINITE_SCORE;
     for (int index = 0; index < moves.size; ++index) {
@@ -518,20 +558,23 @@ void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& 
         pos_.make_move(m);
         int score;
         if (index == 0) {
-            score = -negamax(depth - 1, -INFINITE_SCORE, -alpha, 1);
+            score = -negamax(depth - 1, -beta, -alpha, 1);
         } else {
             // PVS : fenetre nulle d'abord, on ne paie la fenetre pleine que si
             // le coup bat le meilleur.
             score = -negamax(depth - 1, -alpha - 1, -alpha, 1);
-            if (score > alpha) score = -negamax(depth - 1, -INFINITE_SCORE, -alpha, 1);
+            if (score > alpha && score < beta) score = -negamax(depth - 1, -beta, -alpha, 1);
         }
         pos_.unmake_move(m);
 
         if (score > best_score) {
             best_score = score;
             best_move = m;
-            partial_best_ = m;
+            // Sous une fenetre d'aspiration ratee par le bas, les scores ne
+            // sont que des majorants : seul le premier coup sert de repli.
+            if (index == 0 || score > alpha) partial_best_ = m;
             if (score > alpha) alpha = score;
+            if (alpha >= beta) break;
         }
     }
 }
@@ -569,6 +612,10 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     const int alpha_origin = alpha;
 
     if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
+
+    // IIR : pas de coup de la table, la position est neuve ; un demi-coup de
+    // moins suffit a en trouver un pour la recherche suivante.
+    if (IIR_MIN_DEPTH && depth >= IIR_MIN_DEPTH && tt_move == NO_MOVE && excluded == NO_MOVE) --depth;
 
     const bool in_check = known_check >= 0 ? known_check != 0 : pos_.in_check();
     const int static_eval = in_check ? -INFINITE_SCORE : corrected_eval();
@@ -629,6 +676,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         }
 
         const int moved = moved_index(m);
+        const bool quiet = !capture && !is_promotion(m);
+        const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
         pos_.make_move(m);
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
@@ -636,13 +685,20 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         }
         const int index = legal_count++;
         const bool gives_check = pos_.in_check();
-        const bool quiet = !capture && !is_promotion(m);
 
         // Futility : pres des feuilles, hors PV, un coup calme sans echec ne
         // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
         // Seulement apres un premier coup cherche, et si on n'est pas mate.
         if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
             depth <= FUTILITY_MAX_DEPTH && static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) {
+            pos_.unmake_move(m);
+            continue;
+        }
+
+        // Historique tres mauvais : ce coup calme a souvent ete refute ailleurs.
+        if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
+            depth <= HIST_PRUNE_DEPTH && history < -HIST_PRUNE_MARGIN * depth && m != killers_[ply][0] &&
+            m != killers_[ply][1]) {
             pos_.unmake_move(m);
             continue;
         }
@@ -663,8 +719,13 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
-            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet)
+            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet) {
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
+                if (LMR_HIST_DIVISOR) {
+                    reduction -= history / LMR_HIST_DIVISOR;
+                    reduction = std::min(std::max(reduction, 0), std::min(LMR_MAX_REDUCTION, new_depth - 1));
+                }
+            }
             score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, gives_check);
             if (reduction && score > alpha)
                 score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1, gives_check);
@@ -793,6 +854,12 @@ const std::vector<TuneParam>& tune_params() {
         {"LMR_MIN_MOVE", &LMR_MIN_MOVE, 1, 12},
         {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
         {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},
+        {"LMR_HIST_DIVISOR", &LMR_HIST_DIVISOR, 0, 65536},
+        {"ASPIRATION_DELTA", &ASPIRATION_DELTA, 0, 500},
+        {"ASPIRATION_MIN_DEPTH", &ASPIRATION_MIN_DEPTH, 1, 20},
+        {"IIR_MIN_DEPTH", &IIR_MIN_DEPTH, 0, 20},
+        {"HIST_PRUNE_DEPTH", &HIST_PRUNE_DEPTH, 0, 12},
+        {"HIST_PRUNE_MARGIN", &HIST_PRUNE_MARGIN, 0, 16384},
     };
     return params;
 }
