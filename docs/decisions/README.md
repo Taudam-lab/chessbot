@@ -5,9 +5,10 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 20/12/2026 | [Null move selon l'avance, coup de la table](2026-12-20-null-move-avance-coup-table.md) | Décision + résultat | Retenue | Déployé (image v32) : null move réduit selon l'avance sur beta (+20 [+6 ; +34]) et coup de la table gardé sur un échec bas (+21 [+6 ; +36]) ; ensemble +33 [+20 ; +47] sur 1 000 parties contre la v31 |
 | 18/12/2026 | [Données gen 3](2026-12-18-gen3-donnees.md) | Résultat | Retenue | Déployé (image v31) : données jouées par le moteur actuel contre `net2-512-s8` : gen 3 seule +54 [+40 ; +68], gen 2 + gen 3 +68 [+54 ; +82], 1 200 parties chacun |
 | 15/12/2026 | [Réseau à 8 sorties par phase](2026-12-15-sorties-par-phase.md) | Décision + résultat | Retenue | Déployé (image v30) : 8 sorties selon le nombre de pièces contre `net2-512` : +13 [+3 ; +24] Elo, 2 054 parties ; erreur de validation −0,9 %, surtout en finale |
-| 14/12/2026 | [Taille de la table de transposition](2026-12-14-taille-table-transposition.md) | Décision + résultat | Retenue | Déployé (image v29) : table de 256 Mo au lieu de 16, sans vidage : +52 Elo [+16 ; +90] contre la v28 en 60+1, provisoire (114 parties sur 400) |
+| 14/12/2026 | [Taille de la table de transposition](2026-12-14-taille-table-transposition.md) | Décision + résultat | Retenue | Déployé (image v29) : table de 256 Mo au lieu de 16, sans vidage : +44 Elo [+23 ; +64] contre la v28 en 60+1, 400 parties |
 | 14/12/2026 | [Correction et singulières](2026-12-14-correction-continuation-singulieres.md) | Décision + résultat | Retenue | Déployé (image v28) : historique de correction + extensions singulières : +70 Elo [+48 ; +92] sur 500 parties contre la v27 ; historique de continuation écarté (−3 [−25 ; +18]) |
 | 13/12/2026 | [Arène contre Lichess](2026-12-13-arene-contre-lichess.md) | Résultat | Retenue | Les gros gains d'arène se retrouvent sur Lichess, en plus petit : net1 +305 → +176 ± 78, net2 +357 → +92 ± 80 |
 | 13/12/2026 | [Élagage des prises perdantes](2026-12-13-elagage-prises-perdantes.md) | Décision + résultat | Retenue | Déployé (image v27) : prises à échange perdant ignorées en quiescence et près des feuilles : +34 Elo [+17 ; +52] sur 737 parties contre la v25 |

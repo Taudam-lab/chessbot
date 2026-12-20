@@ -32,7 +32,7 @@ Où trouver quoi :
 
 ### Version en production
 
-`v16-donnees-gen3` (image `v31`, depuis le 19/12/2026) : réseau `net23-512-s8` (données jouées par le moteur lui-même), constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v17-nullmove-table` (image `v32`, depuis le 20/12/2026) : réseau `net23-512-s8` (données jouées par le moteur lui-même), constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo, null move réduit selon l'avance. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -46,9 +46,10 @@ Où trouver quoi :
 | v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
 | v12 | élagage des prises perdantes | +34 [+17 ; +52] |
 | v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
-| v14 | table de transposition de 256 Mo au lieu de 16 | +52 [+16 ; +90] en 60+1, provisoire (114 parties sur 400) |
+| v14 | table de transposition de 256 Mo au lieu de 16 | +44 [+23 ; +64] en 60+1 |
 | v15 | 8 sorties du réseau selon le nombre de pièces (`net2-512-s8`) | +13 [+3 ; +24] |
 | v16 | réseau `net23-512-s8`, entraîné aussi sur des parties du moteur actuel (gen 3) | +68 [+54 ; +82] |
+| v17 | null move réduit selon l'avance, coup de la table gardé sur un échec bas | +33 [+20 ; +47] |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 

@@ -1,8 +1,8 @@
-# Table de transposition de 256 Mo au lieu de 16, déployée en v29 : +52 Elo [+16 ; +90] provisoire
+# Table de transposition de 256 Mo au lieu de 16, déployée en v29 : +44 Elo [+23 ; +64]
 
-- **Date** : 14/12/2026
+- **Date** : 14/12/2026 (résultat final le 15/12/2026)
 - **Type** : Décision + résultat
-- **Statut** : Retenue (déployée avant la fin du match, à confirmer)
+- **Statut** : Retenue (confirmée par le match complet)
 - **Branche / commit** : `nnue` @ `c4aa5f4` (sondage initial sur `2987939`)
 - **Version concernée** : `v14-hash-256` / image `v29`
 
@@ -52,7 +52,7 @@ Garder la table d'un coup à l'autre (branche `tt-persistante`) supprimerait le 
 - **Taille retenue pour le match : 256 Mo.** La règle fixée avant le banc (la plus petite taille que doubler n'améliore
   pas nettement entre 2 et 5 s) désignait à la lettre 64 Mo, car 128 contre 64 n'est pas net. Elle était mal posée :
   256 bat nettement 128. 512 Mo gagne encore à 5 s contre 256, pas à 2 s.
-- **Match en cours** : 256 Mo contre la `v28` à 16 Mo, 400 parties en 60+1 avec réflexion sur le temps adverse.
+- **Match** : 256 Mo contre la `v28` à 16 Mo, 400 parties en 60+1 avec réflexion sur le temps adverse (résultat plus bas).
 
 ## Déploiement (14/12/2026)
 
@@ -66,7 +66,25 @@ Déployé à la demande de l'utilisateur, alors que le match tournait encore. Sc
   (30 positions, portable).
 - Retour arrière : image `v28`, qui contient aussi son `config.yml` à 16 Mo. Ne pas mettre `Hash: 256` sur une image
   antérieure à la `v29` : le vidage y coûterait trop.
-- Reste à faire : compléter cette fiche avec le score final (`gs://taudambot-chess-nnue/hash/arena-20261214-212851/`).
+
+## Résultat final (15/12/2026)
+
+VM `arena-20261214-212851` (t2d-standard-8 Spot, 4 parties en parallèle), ouvertures du livre jouées avec les deux
+couleurs, réflexion sur le temps adverse des deux côtés. A = moteur sans vidage (branche `hash`, même code que
+`c4aa5f4`), B = moteur de la `v28`. Fin entre 02 h 31 et 02 h 41 UTC, VM supprimée.
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| 256 Mo sans vidage vs `v28` à 16 Mo | 60+1 | 400 | 56,2 % (97 V / 256 N / 47 D) | +44 [+23 ; +64] |
+
+- Aucune défaite au temps, d'un côté comme de l'autre.
+- Sur les 286 parties jouées après le déploiement : 69 victoires, 181 nulles, 36 défaites (55,8 %). Le score
+  provisoire n'était donc pas un pic passager ; il a seulement un peu baissé, comme attendu.
+- La borne basse (+23) est bien au-dessus du seuil fixé avant le match (environ −10 à −15 Elo) : la `v29` reste en
+  production.
+- Ce que le match ne dit pas : il ne teste que le 60+1. Le bullet sans incrément (1+0, 3+0) n'a été vérifié que par
+  la profondeur atteinte (7 à 8 sous 2 s de pendule, comme à 16 Mo), pas par des parties. 512 Mo n'a pas été joué.
+- Journal : `gs://taudambot-chess-nnue/hash/arena-20261214-212851/arena-20261215-032058.log`.
 
 ## Liens
 

@@ -86,5 +86,9 @@
   {
     "version": "v16-donnees-gen3",
     "since": "2026-12-19T10:56:13.536174+00:00"
+  },
+  {
+    "version": "v17-nullmove-table",
+    "since": "2026-12-20T19:22:44.451597+00:00"
   }
 ]
