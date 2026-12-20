@@ -2,7 +2,7 @@
 
 - **Date** : 13/12/2026
 - **Type** : Résultat
-- **Statut** : Non concluante (diagnostic en nœuds, aucun match joué)
+- **Statut** : Écartée (LMP `3 + d²` sur les coups calmes ; diagnostic en nœuds, puis match interrompu)
 - **Branche / commit** : copie instrumentée de `nnue` @ `0755146`, hors dépôt
 - **Version concernée** : aucune
 
@@ -40,6 +40,23 @@ perdantes, avant les killers et les coups calmes. Or le LMP et la LMR comptent l
 ## Conséquences et suite
 
 Retenter le LMP avec un compteur de coups calmes, et mesurer l'élagage SEE, chacun en arène.
+
+## Suite (13/12/2026) : LMP avec compteur de coups calmes, −23 Elo
+
+LMP jusqu'à la profondeur 4, après `3 + d²` coups calmes cherchés, par-dessus SPSA + pénalité d'historique
+(branche `lmp`, worktree `chessbot-lmp`, modification non commitée sur `02caa65`). net2-512 des deux côtés.
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| avec LMP vs sans LMP (`02caa65`), GCP t2d-standard-8 | 10+0.1 | 428 | 46,7 % (86 V / 228 N / 114 D) | −23 [−45 ; 0] |
+
+0 défaite au temps. Match prévu en 1 000 parties, arrêté à 428 à la demande de l'utilisateur, alors que le score
+était négatif : l'intervalle est donc indicatif. Nœuds à profondeur 10 : × 0,574. LMP désactivé, la recherche est
+identique à la référence sur 150 positions. La relecture indépendante du code a été interrompue avant de conclure.
+
+Conclusion : cette version n'est pas retenue. L'écart avec l'essai à −220 ne peut pas être attribué au seul
+compteur, car le réseau et les autres élagages ont changé. Non testé : quota plus large, profondeur plus faible,
+condition `improving`. Journal : `data/lmp-match1-final.log` (worktree `chessbot-lmp`).
 
 ## Liens
 

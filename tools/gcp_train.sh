@@ -16,6 +16,11 @@
 # Garde-fous de cout : VM supprimee a la fin du script (meme sur erreur ou
 # Ctrl+C), et par GCP de toute facon apres --hours.
 #
+# Portable eteint : avec --detach, le script rend la main des que l'entrainement
+# tourne et ne supprime plus la VM (sinon, sa propre fermeture la supprimerait).
+# Reseaux, poids et journaux de chaque epoque arrivent dans GCS ; la VM est
+# supprimee par GCP apres --hours, a regler un peu au-dessus de la duree prevue.
+#
 # Usage (Git Bash, depuis n'importe ou dans le depot) :
 #   tools/gcp_train.sh --name net2 [options] [-- <arguments de train_nnue768>]
 #   tools/gcp_train.sh --name net2 -- --epochs 4 --shuffle-files 32
@@ -29,6 +34,7 @@
 #   --hours H             duree maximale de la VM (defaut : 8)
 #   --service-account SA  (defaut : chessbot-datagen@taudambot-chess.iam.gserviceaccount.com)
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
+#   --detach              lancer puis rendre la main (le portable peut s'eteindre)
 #   --dry-run             afficher le script distant, sans creer de VM
 #   -y, --yes             ne pas demander de confirmation
 set -euo pipefail
@@ -43,6 +49,7 @@ SERVICE_ACCOUNT=chessbot-datagen@taudambot-chess.iam.gserviceaccount.com
 IMAGE_FAMILY=pytorch-2-9-cu129-ubuntu-2204-nvidia-580
 NET=
 KEEP=0
+DETACH=0
 YES=0
 DRY_RUN=0
 POLL_SECONDS=300
@@ -59,6 +66,7 @@ while [[ $# -gt 0 ]]; do
     --hours) HOURS=$2; shift 2 ;;
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --detach) DETACH=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -y|--yes) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -106,7 +114,7 @@ cat > "$WORK/run.sh" <<EOF
 set -euo pipefail
 cd ~
 exec > >(tee -a setup.log) 2>&1
-trap 'code=\$?; [[ -f ~/train.exit ]] || echo "installation:\$code" > ~/train.exit' EXIT
+trap 'code=\$?; [[ -f ~/train.exit ]] || echo "installation:\$code" > ~/train.exit; gcloud storage cp ~/setup.log "$NETS/$NET-setup.log" >/dev/null 2>&1' EXIT
 
 # Le pilote NVIDIA s'installe au premier demarrage de l'image : on l'attend.
 for i in \$(seq 1 60); do nvidia-smi >/dev/null 2>&1 && break; sleep 10; done
@@ -130,13 +138,15 @@ echo "copie de $DATA..."
 gcloud storage cp -r "$DATA/*" data/ > copy.log 2>&1 || { tail -5 copy.log; exit 1; }
 echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut -f1)"
 
-# Depose chaque reseau d'epoque des qu'il est ecrit (noms uniques : pas d'ecrasement).
+# Depose chaque reseau d'epoque, ses poids et le journal du moment des qu'ils
+# sont ecrits (noms uniques : pas d'ecrasement).
 (
   while [[ ! -f ~/train.exit ]]; do
-    for f in out/$NET-e*.bin; do
+    for f in out/$NET-e*.bin out/$NET-e*.pt; do
       [[ -f \$f && ! -f \$f.sent ]] || continue
       sleep 5  # laisse finir l'ecriture
       gcloud storage cp "\$f" "$NETS/" >/dev/null 2>&1 && touch "\$f.sent"
+      if [[ \$f == *.bin ]]; then gcloud storage cp out/$NET.log "$NETS/\$(basename "\$f" .bin).log" >/dev/null 2>&1 || true; fi
     done
     sleep 60
   done
@@ -146,7 +156,7 @@ set +e
 \$PY train_nnue768.py --data "data/*/*.zst" --device cuda --threads \$(nproc) --out out/$NET$QUOTED_ARGS 2>&1 | tee out/$NET.log
 code=\${PIPESTATUS[0]}
 set -e
-for f in out/$NET-e*.bin out/$NET.bin out/$NET.pt out/$NET.log; do
+for f in out/$NET-e*.bin out/$NET-e*.pt out/$NET.bin out/$NET.pt out/$NET.log; do
   if [[ -f \$f && ! -f \$f.sent ]]; then gcloud storage cp "\$f" "$NETS/" >/dev/null 2>&1 && touch "\$f.sent" || true; fi
 done
 echo \$code > ~/train.exit
@@ -168,7 +178,9 @@ fi
 
 cleanup() {
   status=$?
-  if [[ -n ${CREATED:-} ]]; then
+  if [[ -n ${CREATED:-} && -n ${DETACHED:-} ]]; then
+    echo "VM $NAME laissee en marche : resultats dans $NETS/, suppression par GCP apres ${HOURS} h"
+  elif [[ -n ${CREATED:-} ]]; then
     fetch_nets
     if [[ $KEEP -eq 1 ]]; then
       echo "VM conservee (--keep) : gcloud compute instances delete $NAME --zone $ZONE --project $PROJECT"
@@ -202,11 +214,20 @@ done
 
 (cd "$WORK" && gc compute scp --zone "$ZONE" --strict-host-key-checking=no train_nnue768.py run.sh "$NAME:." >/dev/null)
 vm_ssh "setsid nohup bash run.sh > /dev/null 2>&1 < /dev/null &"
+if [[ $DETACH -eq 1 ]]; then
+  DETACHED=1
+  exit 0
+fi
 echo "Entrainement lance. Point toutes les $((POLL_SECONDS / 60)) min."
 
 while true; do
   sleep "$POLL_SECONDS"
-  if ! gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" >/dev/null 2>&1; then
+  # Seul un "was not found" prouve que la VM n'existe plus (cf. gcp_arena.sh).
+  if ! described=$(gc compute instances describe "$NAME" --zone "$ZONE" --format="value(status)" 2>&1); then
+    if [[ $described != *"was not found"* ]]; then
+      echo "$(date +%H:%M) : GCP injoignable, nouvel essai dans $((POLL_SECONDS / 60)) min"
+      continue
+    fi
     echo "La VM a disparu (reprise par Google ou duree maximale atteinte). Reseaux deja deposes : $NETS/" >&2
     CREATED=
     exit 1

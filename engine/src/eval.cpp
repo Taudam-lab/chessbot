@@ -172,7 +172,7 @@ void init_eval() {
 }
 
 int evaluate(const Position& pos) {
-    if (nnue::active()) return nnue::evaluate(pos.accumulator(), pos.side_to_move());
+    if (nnue::active()) return nnue::evaluate(pos.accumulator(), pos.side_to_move(), popcount(pos.occupied()));
     int common = 0;
     int phase = 0;
     for (int c = WHITE; c <= BLACK; ++c) {

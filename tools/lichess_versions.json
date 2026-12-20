@@ -62,5 +62,33 @@
   {
     "version": "v11-historique",
     "since": "2026-12-13T20:32:35.990617+00:00"
+  },
+  {
+    "version": "v11-vitesse",
+    "since": "2026-12-13T21:19:14.255153+00:00"
+  },
+  {
+    "version": "v12-prises-perdantes",
+    "since": "2026-12-13T22:04:41.739637+00:00"
+  },
+  {
+    "version": "v13-correction-singulieres",
+    "since": "2026-12-14T20:09:27.903442+00:00"
+  },
+  {
+    "version": "v14-hash-256",
+    "since": "2026-12-14T22:12:02+00:00"
+  },
+  {
+    "version": "v15-sorties-par-phase",
+    "since": "2026-12-15T22:07:08.295400+00:00"
+  },
+  {
+    "version": "v16-donnees-gen3",
+    "since": "2026-12-19T10:56:13.536174+00:00"
+  },
+  {
+    "version": "v17-nullmove-table",
+    "since": "2026-12-20T19:22:44.451597+00:00"
   }
 ]

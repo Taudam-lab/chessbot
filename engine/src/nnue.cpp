@@ -4,6 +4,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 namespace chess {
 namespace nnue {
 
@@ -11,16 +15,18 @@ namespace {
 
 // Format du fichier (petit-boutiste) :
 //   "TDNN", version (u32), entrees (u32), neurones caches H (u32),
+//   nombre de sorties B (u32, version 2 seulement ; 1 en version 1),
 //   poids de l'accumulateur int16 [INPUTS][H], biais int16 [H],
-//   poids de sortie int16 [2 * H], biais de sortie int32.
-constexpr std::uint32_t FILE_VERSION = 1;
+//   poids de sortie int16 [B][2 * H], biais de sortie int32 [B].
+constexpr int MAX_PIECES = 32;
 
 struct Network {
     int hidden = 0;
+    int buckets = 1;
     std::vector<std::int16_t> feature_weights;  // [INPUTS][hidden]
     std::vector<std::int16_t> feature_bias;     // [hidden]
-    std::vector<std::int16_t> output_weights;   // [2 * hidden]
-    std::int32_t output_bias = 0;
+    std::vector<std::int16_t> output_weights;   // [buckets][2 * hidden]
+    std::vector<std::int32_t> output_bias;      // [buckets]
 };
 
 Network network;
@@ -50,6 +56,30 @@ inline const std::int16_t* feature_row(int index) {
 // 32 bits, mais pas la somme complete. On somme donc par blocs de 64 en 32 bits
 // (64 * 255 * 255 * 127 < 2^31), boucle que le compilateur vectorise, puis les
 // blocs en 64 bits.
+#if defined(__AVX2__)
+// Meme calcul, exact, en instructions AVX2 : `madd` multiplie et additionne par
+// paires en une fois, ce que le compilateur ne trouve pas seul. Chaque voie de
+// 32 bits recoit H / 8 termes d'au plus 127 * 255 * 255 : sous 2^31 jusqu'a
+// H = 2048.
+template <int H>
+inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* weights) {
+    static_assert(H % 16 == 0 && H <= 2048, "taille de couche cachee non geree");
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i qa = _mm256_set1_epi16(QA);
+    __m256i sums = zero;
+    for (int i = 0; i < H; i += 16) {
+        __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(values + i));
+        __m256i w = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(weights + i));
+        v = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+        sums = _mm256_add_epi32(sums, _mm256_madd_epi16(_mm256_mullo_epi16(v, w), v));
+    }
+    std::int32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(lanes), sums);
+    std::int64_t sum = 0;
+    for (std::int32_t lane : lanes) sum += lane;
+    return sum;
+}
+#else
 template <int H>
 inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* weights) {
     constexpr int BLOCK = 64;
@@ -66,6 +96,7 @@ inline std::int64_t screlu_dot(const std::int16_t* values, const std::int16_t* w
     }
     return sum;
 }
+#endif
 
 template <int H>
 void refresh_impl(Accumulator& acc, const int* board) {
@@ -105,14 +136,14 @@ void apply_impl(const Accumulator& src, Accumulator& dst, const Delta& delta) {
 }
 
 template <int H>
-int evaluate_impl(const Accumulator& acc, Color side_to_move) {
+int evaluate_impl(const Accumulator& acc, Color side_to_move, int bucket) {
     const std::int16_t* us = acc.values[side_to_move];
     const std::int16_t* them = acc.values[~side_to_move];
-    const std::int16_t* w = network.output_weights.data();
+    const std::int16_t* w = network.output_weights.data() + std::size_t(bucket) * 2 * H;
     std::int64_t sum = screlu_dot<H>(us, w) + screlu_dot<H>(them, w + H);
     // Echelle QA * QA * QB -> QA * QB, puis biais, puis centipions. Division
     // entiere tronquee vers zero, comme l'export Python (tools/train_nnue768.py).
-    sum = sum / QA + network.output_bias;
+    sum = sum / QA + network.output_bias[bucket];
     return int(sum * SCALE / (std::int64_t(QA) * QB));
 }
 
@@ -138,23 +169,30 @@ bool load(const std::string& path, std::string& error) {
     Network net;
     char magic[4];
     std::uint32_t header[3];
+    std::uint32_t buckets = 1;
     bool ok = read_array(f, magic, 4) && read_array(f, header, 3);
-    if (ok && (std::memcmp(magic, "TDNN", 4) != 0 || header[0] != FILE_VERSION)) {
+    if (ok && header[0] == 2) ok = read_array(f, &buckets, 1);
+    if (ok && (std::memcmp(magic, "TDNN", 4) != 0 || (header[0] != 1 && header[0] != 2))) {
         error = "format de reseau inconnu";
         ok = false;
     } else if (ok && (header[1] != INPUTS || (header[2] != 256 && header[2] != 512))) {
         error = "architecture non geree par le moteur (" + std::to_string(header[1]) + " -> " +
                 std::to_string(header[2]) + ", attendu 768 -> 256 ou 512)";
         ok = false;
+    } else if (ok && (buckets < 1 || buckets > std::uint32_t(MAX_PIECES))) {
+        error = "nombre de sorties non gere (" + std::to_string(buckets) + ")";
+        ok = false;
     } else if (ok) {
         net.hidden = int(header[2]);
+        net.buckets = int(buckets);
         net.feature_weights.resize(std::size_t(INPUTS) * net.hidden);
         net.feature_bias.resize(net.hidden);
-        net.output_weights.resize(2 * std::size_t(net.hidden));
+        net.output_weights.resize(2 * std::size_t(net.hidden) * net.buckets);
+        net.output_bias.resize(net.buckets);
         ok = read_array(f, net.feature_weights.data(), net.feature_weights.size()) &&
              read_array(f, net.feature_bias.data(), net.feature_bias.size()) &&
              read_array(f, net.output_weights.data(), net.output_weights.size()) &&
-             read_array(f, &net.output_bias, 1);
+             read_array(f, net.output_bias.data(), net.output_bias.size());
         char extra;
         if (ok && std::fread(&extra, 1, 1, f) != 0) ok = false;
         if (!ok) error = "taille de fichier inattendue";
@@ -184,8 +222,11 @@ void apply(const Accumulator& src, Accumulator& dst, const Delta& delta) {
     else apply_impl<256>(src, dst, delta);
 }
 
-int evaluate(const Accumulator& acc, Color side_to_move) {
-    return network.hidden == 512 ? evaluate_impl<512>(acc, side_to_move) : evaluate_impl<256>(acc, side_to_move);
+int evaluate(const Accumulator& acc, Color side_to_move, int piece_count) {
+    // Tranches egales de nombre de pieces : avec 8 sorties, 1-4, 5-8, ..., 29-32.
+    int bucket = (piece_count - 1) * network.buckets / MAX_PIECES;
+    return network.hidden == 512 ? evaluate_impl<512>(acc, side_to_move, bucket)
+                                 : evaluate_impl<256>(acc, side_to_move, bucket);
 }
 
 }  // namespace nnue

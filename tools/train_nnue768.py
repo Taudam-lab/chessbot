@@ -1,12 +1,15 @@
 """Entraine le reseau NNUE du moteur C++ (engine/src/nnue.*) sur les parties
 generees par engine/build/datagen, et l'exporte au format que lit le moteur.
 
-Architecture « 768 -> 256x2 -> 1 », SCReLU, comme engine/src/nnue.h :
+Architecture « 768 -> Hx2 -> B », SCReLU, comme engine/src/nnue.h (H : --hidden,
+B : --buckets) :
   - entrees : (couleur relative, type de piece, case), 768 par perspective ;
     pour les Noirs, couleurs echangees et plateau retourne verticalement ;
-  - accumulateur de 256, poids partages entre les deux perspectives ;
+  - accumulateur de H neurones, poids partages entre les deux perspectives ;
   - [accumulateur du camp au trait, accumulateur de l'adversaire] -> SCReLU
-    (clamp(x, 0, 1)^2) -> couche lineaire -> score brut ; score brut * 400 = cp.
+    (clamp(x, 0, 1)^2) -> couche lineaire -> score brut ; score brut * 400 = cp ;
+  - avec B > 1, une sortie par tranche de nombre de pieces (une phase de jeu
+    chacune), l'accumulateur restant commun.
 
 Contrairement au prototype HalfKP (tools/train_nnue.py), les entrees ne
 dependent pas de la case du roi : chaque poids voit toutes les positions, ce
@@ -52,6 +55,7 @@ PAD = INPUTS  # entree « vide » des positions a moins de 32 pieces
 MAX_PIECES = 32
 QA, QB, SCALE = 255, 64, 400
 WEIGHT_CLIP = 1.98  # garde l'accumulateur et v*v*w dans les entiers du moteur
+PHASES = 8  # tranches de 4 pieces pour detailler l'erreur de validation
 PIECE_INDEX = {c: i for i, c in enumerate("PNBRQKpnbrqk")}  # couleur * 6 + type, comme le moteur
 
 # Positions de controle : le reseau doit voir la dame d'avance.
@@ -161,15 +165,21 @@ def _torch_model():
     from torch import nn
 
     class Net(nn.Module):
-        def __init__(self, hidden: int = HIDDEN):
+        def __init__(self, hidden: int = HIDDEN, buckets: int = 1):
             super().__init__()
+            self.buckets = buckets
             self.ft = nn.EmbeddingBag(INPUTS + 1, hidden, mode="sum", padding_idx=PAD)
             # ~20 pieces sommees : petite init, sinon l'accumulateur sature des le depart.
             nn.init.normal_(self.ft.weight, std=0.05)
             with torch.no_grad():
                 self.ft.weight[PAD].zero_()
             self.ft_bias = nn.Parameter(torch.zeros(hidden))
-            self.out = nn.Linear(2 * hidden, 1)
+            self.out = nn.Linear(2 * hidden, buckets)
+            # Toutes les sorties partent des memes poids : elles ne different que
+            # par ce que leur phase leur apprend.
+            with torch.no_grad():
+                self.out.weight.copy_(self.out.weight[:1].expand_as(self.out.weight).clone())
+                self.out.bias.copy_(self.out.bias[:1].expand_as(self.out.bias).clone())
 
         def forward(self, white_idx, black_idx, stm):
             w = self.ft(white_idx) + self.ft_bias
@@ -178,7 +188,7 @@ def _torch_model():
             us = torch.where(black, b, w)
             them = torch.where(black, w, b)
             x = torch.cat([us, them], dim=1).clamp(0, 1).pow(2)
-            return self.out(x).squeeze(1)
+            return self.out(x).gather(1, piece_bucket(white_idx, self.buckets).unsqueeze(1)).squeeze(1)
 
         def clip(self):
             with torch.no_grad():
@@ -187,6 +197,11 @@ def _torch_model():
                 self.out.weight.clamp_(-WEIGHT_CLIP, WEIGHT_CLIP)
 
     return Net
+
+
+def piece_bucket(pieces, buckets: int):
+    """Tranche de nombre de pieces de chaque position, comme nnue::evaluate."""
+    return ((pieces != PAD).sum(1) - 1) * buckets // MAX_PIECES
 
 
 def black_view(pieces: np.ndarray) -> np.ndarray:
@@ -227,14 +242,18 @@ def float_eval(model, fens: list[str]) -> list[float]:
 
 def export(model, path: str) -> None:
     ft = model.ft.weight.detach().cpu().numpy()[:INPUTS]
+    buckets = model.out.weight.shape[0]
     arrays = (
         np.round(ft * QA).astype("<i2"),
         np.round(model.ft_bias.detach().cpu().numpy() * QA).astype("<i2"),
-        np.round(model.out.weight.detach().cpu().numpy()[0] * QB).astype("<i2"),
-        np.array([round(float(model.out.bias.detach().cpu()[0]) * QA * QB)], dtype="<i4"),
+        np.round(model.out.weight.detach().cpu().numpy() * QB).astype("<i2"),
+        np.round(model.out.bias.detach().cpu().numpy().astype(np.float64) * QA * QB).astype("<i4"),
     )
     with open(path, "wb") as f:
-        f.write(b"TDNN" + struct.pack("<III", 1, INPUTS, ft.shape[1]))
+        # Version 1 (sans nombre de sorties) tant qu'il n'y en a qu'une : les
+        # moteurs deja deployes savent la lire.
+        header = (1, INPUTS, ft.shape[1]) if buckets == 1 else (2, INPUTS, ft.shape[1], buckets)
+        f.write(b"TDNN" + struct.pack(f"<{len(header)}I", *header))
         for a in arrays:
             f.write(a.tobytes())
 
@@ -244,16 +263,18 @@ def load_quantized(path: str):
         raw = f.read()
     if raw[:4] != b"TDNN":
         raise ValueError("format de reseau inconnu")
-    _, inputs, hidden = struct.unpack("<III", raw[4:16])
-    offset = 16
+    version, inputs, hidden = struct.unpack("<III", raw[4:16])
+    offset, buckets = 16, 1
+    if version == 2:
+        buckets, offset = struct.unpack("<I", raw[16:20])[0], 20
     ft = np.frombuffer(raw, "<i2", inputs * hidden, offset).reshape(inputs, hidden)
     offset += ft.nbytes
     ft_bias = np.frombuffer(raw, "<i2", hidden, offset)
     offset += ft_bias.nbytes
-    out_w = np.frombuffer(raw, "<i2", 2 * hidden, offset)
+    out_w = np.frombuffer(raw, "<i2", buckets * 2 * hidden, offset).reshape(buckets, 2 * hidden)
     offset += out_w.nbytes
-    out_b = int(np.frombuffer(raw, "<i4", 1, offset)[0])
-    return ft.astype(np.int64), ft_bias.astype(np.int64), out_w.astype(np.int64), out_b
+    out_b = np.frombuffer(raw, "<i4", buckets, offset)
+    return ft.astype(np.int64), ft_bias.astype(np.int64), out_w.astype(np.int64), out_b.astype(np.int64)
 
 
 def quantized_eval(net, fen: str) -> int:
@@ -267,9 +288,10 @@ def quantized_eval(net, fen: str) -> int:
     acc = [ft_bias + ft[white].sum(0), ft_bias + ft[black].sum(0)]
     assert all(np.abs(a).max() < 32768 for a in acc), "accumulateur hors int16"
     hidden = len(ft_bias)
+    bucket = (len(features) - 1) * len(out_b) // MAX_PIECES
     us, them = np.clip(acc[stm], 0, QA), np.clip(acc[1 - stm], 0, QA)
-    total = int((us * us * out_w[:hidden]).sum() + (them * them * out_w[hidden:]).sum())
-    total = _div_trunc(total, QA) + out_b
+    total = int((us * us * out_w[bucket, :hidden]).sum() + (them * them * out_w[bucket, hidden:]).sum())
+    total = _div_trunc(total, QA) + int(out_b[bucket])
     return _div_trunc(total * SCALE, QA * QB)
 
 
@@ -318,7 +340,7 @@ def train(args) -> None:
     print(f"validation : {val_n} positions", flush=True)
 
     Net = _torch_model()
-    model = Net(args.hidden).to(args.device)
+    model = Net(args.hidden, args.buckets).to(args.device)
     if args.resume:
         model.load_state_dict(torch.load(args.resume, map_location=args.device))
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
@@ -330,16 +352,22 @@ def train(args) -> None:
         optimizer, lambda step: 0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * min(step, total_steps) / total_steps))
     )
     val_t = to_tensors(val, args.wdl, args.device)
+    val_phase = piece_bucket(val_t[0], PHASES)
 
-    def val_loss() -> float:
+    def val_loss() -> tuple[float, str]:
+        """Erreur de validation, globale et par tranche de nombre de pieces."""
         model.eval()
         with torch.no_grad():
-            pred = torch.sigmoid(model(*val_t[:3]))
-            loss = float(((pred - val_t[3]) ** 2).mean())
+            errors = (torch.sigmoid(model(*val_t[:3])) - val_t[3]) ** 2
         model.train()
-        return loss
+        phases = []
+        for p in range(PHASES):
+            part = errors[val_phase == p]
+            if len(part):
+                phases.append(f"{p * 4 + 1}-{p * 4 + 4} : {float(part.mean()):.5f} ({len(part) / len(errors):.0%})")
+        return float(errors.mean()), ", ".join(phases)
 
-    print(f"avant entrainement : validation {val_loss():.5f}", flush=True)
+    print(f"avant entrainement : validation {val_loss()[0]:.5f}", flush=True)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     for epoch in range(args.epochs):
         start, seen, running = time.time(), 0, 0.0
@@ -356,17 +384,21 @@ def train(args) -> None:
             running += loss.item() * len(target)
         elapsed = time.time() - start
         evals = float_eval(model, [f for _, f in SANITY_FENS])
+        loss_all, loss_phases = val_loss()
         print(
             f"epoque {epoch + 1}/{args.epochs} : entrainement {running / max(seen, 1):.5f}, "
-            f"validation {val_loss():.5f}, {seen / elapsed:.0f} positions/s, "
+            f"validation {loss_all:.5f}, {seen / elapsed:.0f} positions/s, "
             f"lr {scheduler.get_last_lr()[0]:.2e}",
             flush=True,
         )
+        print("   validation par nombre de pieces  " + loss_phases, flush=True)
         print("   " + ", ".join(f"{name} {cp:+.0f}" for (name, _), cp in zip(SANITY_FENS, evals)), flush=True)
         torch.save(model.state_dict(), args.out + ".pt")
         export(model, args.out + ".bin")
-        # Un reseau par epoque, pour mesurer les epoques intermediaires dans l'arene.
+        # Un reseau par epoque, pour mesurer les epoques intermediaires dans l'arene
+        # et pouvoir reprendre (--resume) si la VM est interrompue.
         export(model, f"{args.out}-e{epoch + 1}.bin")
+        torch.save(model.state_dict(), f"{args.out}-e{epoch + 1}.pt")
     print(f"reseau ecrit : {args.out}.bin", flush=True)
 
 
@@ -387,6 +419,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--wdl", type=float, default=0.3, help="poids du resultat de la partie dans la cible")
     parser.add_argument("--hidden", type=int, default=HIDDEN, help="doit valoir nnue::HIDDEN pour le moteur")
+    parser.add_argument("--buckets", type=int, default=1, help="sorties du reseau, une par tranche de nombre de pieces")
     parser.add_argument("--shuffle-files", type=int, default=8, help="fichiers melanges ensemble")
     parser.add_argument("--val-positions", type=int, default=200_000)
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 4)

@@ -31,6 +31,19 @@ enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 int NULL_MOVE_MIN_DEPTH = 2;
 int NULL_MOVE_BASE_REDUCTION = 2;
 int NULL_MOVE_DEPTH_DIVISOR = 4;
+// Un demi-coup de reduction en plus par tranche de NULL_MOVE_EVAL_DIVISOR
+// centipions d'avance sur beta, 3 au plus (0 : desactive). Seul : +20 Elo
+// [+6 ; +34] contre la v31 (883 parties en 10+0.1).
+int NULL_MOVE_EVAL_DIVISOR = 200;
+constexpr int NULL_MOVE_EVAL_MAX = 3;
+// TT_EVAL = 1 : pour la reverse futility et le null move, le score de la table
+// remplace l'eval statique quand sa borne la contredit (0 : desactive). Pas
+// d'effet net sur les noeuds a profondeur fixe : non essaye en arene.
+int TT_EVAL = 0;
+// TT_KEEP_MOVE = 1 : quand aucun coup n'atteint alpha, la table garde le coup
+// qu'elle avait deja : le « meilleur » des coups refutes ne vaut rien. Seul :
+// +21 Elo [+6 ; +36] contre la v31 (870 parties en 10+0.1).
+int TT_KEEP_MOVE = 1;
 // Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
 int RFP_MAX_DEPTH = 6;
 int RFP_MARGIN = 71;
@@ -39,6 +52,28 @@ int RFP_MARGIN = 71;
 int FUTILITY_MAX_DEPTH = 4;
 int FUTILITY_BASE = 70;
 int FUTILITY_MARGIN = 99;
+// Prises perdantes (echange statique, see_ge). Jusqu'a SEE_MAX_DEPTH, hors PV,
+// une prise sans echec qui perd plus de SEE_MARGIN par demi-coup n'est pas
+// cherchee (profondeur 0 : desactive). En quiescence, QS_SEE = 1 ignore toute
+// prise dont l'echange perd du materiel.
+int SEE_MAX_DEPTH = 4;
+int SEE_MARGIN = 100;
+int QS_SEE = 1;
+// Historique de continuation : nombre de coups precedents pris en compte
+// (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Desactive :
+// -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups.
+int CONT_HIST_PLIES = 0;
+// Historique de correction de l'eval statique (0 : desactive). La somme des
+// entrees est divisee par CORRECTION_DIVISOR pour donner des centipions.
+// Seul : +31 Elo [+9 ; +53].
+int CORRECTION_HIST = 1;
+int CORRECTION_DIVISOR = 16;
+// Extensions singulieres : le coup de la table est prolonge si tous les autres
+// restent sous son score moins SINGULAR_MARGIN par demi-coup (profondeur
+// minimale 0 : desactive). Seules : +36 Elo [+14 ; +58].
+int SINGULAR_MIN_DEPTH = 8;
+int SINGULAR_MARGIN = 2;
+int SINGULAR_DOUBLE_MARGIN = 20;
 int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
 
@@ -53,6 +88,7 @@ constexpr int HISTORY_MAX = 16384;
 constexpr int HISTORY_BONUS_MAX = 1200;
 constexpr int MAX_QUIETS_TRACKED = 64;
 int DELTA_MARGIN = 236;
+constexpr int CORRECTION_LIMIT = 1024;
 
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
 constexpr int MVV_LVA[6] = {1, 3, 3, 5, 9, 20};
@@ -86,6 +122,61 @@ constexpr double MIN_STABLE_FACTOR = 0.5;
 constexpr double MIN_MOVE_MS = 50;
 
 constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
+
+// Valeurs pour l'echange statique (le roi ne peut pas etre pris).
+constexpr int SEE_VALUE[6] = {100, 320, 330, 500, 900, 20000};
+
+Bitboard diagonal_sliders(const Position& pos) {
+    return pos.pieces(WHITE, BISHOP) | pos.pieces(BLACK, BISHOP) | pos.pieces(WHITE, QUEEN) | pos.pieces(BLACK, QUEEN);
+}
+
+Bitboard straight_sliders(const Position& pos) {
+    return pos.pieces(WHITE, ROOK) | pos.pieces(BLACK, ROOK) | pos.pieces(WHITE, QUEEN) | pos.pieces(BLACK, QUEEN);
+}
+
+Bitboard attackers_to(const Position& pos, int sq, Bitboard occ) {
+    return (PAWN_ATTACKS[BLACK][sq] & pos.pieces(WHITE, PAWN)) | (PAWN_ATTACKS[WHITE][sq] & pos.pieces(BLACK, PAWN)) |
+           (KNIGHT_ATTACKS[sq] & (pos.pieces(WHITE, KNIGHT) | pos.pieces(BLACK, KNIGHT))) |
+           (KING_ATTACKS[sq] & (pos.pieces(WHITE, KING) | pos.pieces(BLACK, KING))) |
+           (bishop_attacks(sq, occ) & diagonal_sliders(pos)) | (rook_attacks(sq, occ) & straight_sliders(pos));
+}
+
+// Vrai si l'echange de pieces lance par `m` sur sa case d'arrivee rapporte au
+// moins `threshold` au camp qui joue `m`, chaque camp reprenant avec sa piece
+// la moins chere et pouvant s'arreter quand il veut (clouages ignores).
+bool see_ge(const Position& pos, Move m, int threshold) {
+    // Prise en passant, promotion, roque : rares, on suppose l'echange neutre.
+    if (move_flag(m) == EN_PASSANT || is_promotion(m) || is_castling(m)) return threshold <= 0;
+    const int from = move_from(m), to = move_to(m);
+    const int captured = pos.piece_on(to);
+    int swap = (captured == NO_PIECE ? 0 : SEE_VALUE[type_of(captured)]) - threshold;
+    if (swap < 0) return false;
+    swap = SEE_VALUE[type_of(pos.piece_on(from))] - swap;
+    if (swap <= 0) return true;
+
+    Bitboard occ = pos.occupied() ^ square_bb(from) ^ square_bb(to);
+    Bitboard attackers = attackers_to(pos, to, occ);
+    const Bitboard diagonal = diagonal_sliders(pos), straight = straight_sliders(pos);
+    Color side = color_of(pos.piece_on(from));
+    int result = 1;
+    while (true) {
+        side = ~side;
+        attackers &= occ;
+        const Bitboard mine = attackers & pos.pieces(side);
+        if (!mine) break;
+        result ^= 1;
+        int pt = PAWN;
+        while (!(mine & pos.pieces(side, PieceType(pt)))) ++pt;
+        // Le roi ne reprend que si l'adversaire n'a plus rien sur la case.
+        if (pt == KING) return ((attackers & pos.pieces(~side)) ? result ^ 1 : result) != 0;
+        swap = SEE_VALUE[pt] - swap;
+        if (swap < result) break;
+        occ ^= square_bb(lsb(mine & pos.pieces(side, PieceType(pt))));
+        if (pt == PAWN || pt == BISHOP || pt == QUEEN) attackers |= bishop_attacks(to, occ) & diagonal;
+        if (pt == ROOK || pt == QUEEN) attackers |= rook_attacks(to, occ) & straight;
+    }
+    return result != 0;
+}
 
 // Facteur applique a la limite souple : au-dessus de 1 quand la recherche est
 // instable (le meilleur coup change, ou le score chute), en dessous quand le
@@ -149,6 +240,18 @@ void sort_moves(MoveList& list, const int* scores) {
     std::copy(sorted, sorted + list.size, list.moves);
 }
 
+// Prochain coup a chercher : le meilleur score restant et, a egalite, le
+// premier genere, soit l'ordre exact de `sort_moves`. La plupart des noeuds
+// coupent des les premiers coups : trier toute la liste y serait du temps perdu
+// (+10 % de n/s). Le score du coup choisi est ecrase pour ne plus le reprendre.
+Move pick_move(const MoveList& list, int* scores) {
+    int best = 0;
+    for (int i = 1; i < list.size; ++i)
+        if (scores[i] > scores[best]) best = i;
+    scores[best] = std::numeric_limits<int>::min();
+    return list.moves[best];
+}
+
 }  // namespace
 
 SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove) {
@@ -175,7 +278,11 @@ Searcher::Searcher(int tt_megabytes) {
     tt_.resize(entries);
     tt_mask_ = entries - 1;
     rng_state_ = std::uint64_t(now_ticks()) | 1;
+    continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
+    correction_.resize(std::size_t(CORRECTION_TABLES) * 2 * CORRECTION_SIZE);
 }
+
+void Searcher::new_game() { std::fill(correction_.begin(), correction_.end(), std::int16_t(0)); }
 
 std::uint64_t Searcher::next_random() {
     rng_state_ ^= rng_state_ >> 12;
@@ -213,7 +320,7 @@ void Searcher::check_time() {
 
 Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
     TTEntry& entry = tt_[key & tt_mask_];
-    return entry.key == key ? &entry : nullptr;
+    return entry.key == key && entry.generation == generation_ ? &entry : nullptr;
 }
 
 bool Searcher::is_draw() const {
@@ -235,12 +342,65 @@ int Searcher::move_score(Move m, Move tt_move, int ply) const {
     if (is_promotion(m)) return PROMOTION_SCORE + MVV_LVA[promotion_type(m)];
     if (m == killers_[ply][0]) return KILLER_SCORES[0];
     if (m == killers_[ply][1]) return KILLER_SCORES[1];
-    return history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+    int score = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
+    for (int back = 1; back <= CONT_HIST_PLIES; ++back) {
+        const int previous = previous_move(ply, back);
+        if (previous >= 0) score += continuation_[previous * PIECE_SQUARES + moved_index(m)];
+    }
+    return score;
 }
 
-void Searcher::update_history(Move m, int bonus) {
+void Searcher::update_history(Move m, int bonus, int ply) {
     int& h = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
     h += bonus - h * std::abs(bonus) / HISTORY_MAX;
+    for (int back = 1; back <= CONT_HIST_PLIES; ++back) {
+        const int previous = previous_move(ply, back);
+        if (previous < 0) continue;
+        std::int16_t& c = continuation_[previous * PIECE_SQUARES + moved_index(m)];
+        c = std::int16_t(c + bonus - c * std::abs(bonus) / HISTORY_MAX);
+    }
+}
+
+// Cases de la table de correction pour la position courante : structure de
+// pions, puis pieces blanches, puis pieces noires. Deux positions differentes
+// peuvent partager une case : c'est rare et sans gravite.
+void Searcher::correction_slots(int (&slots)[CORRECTION_TABLES]) const {
+    static constexpr std::uint64_t MIX[5] = {0x9E3779B97F4A7C15ULL, 0xC2B2AE3D27D4EB4FULL, 0x165667B19E3779F9ULL,
+                                             0xD6E8FEB86659FD93ULL, 0xA0761D6478BD642FULL};
+    std::uint64_t keys[CORRECTION_TABLES];
+    keys[0] = pos_.pieces(WHITE, PAWN) * MIX[0] + pos_.pieces(BLACK, PAWN) * MIX[1];
+    for (int c = 0; c < 2; ++c) {
+        keys[1 + c] = 0;
+        for (int pt = KNIGHT; pt <= KING; ++pt)
+            keys[1 + c] += pos_.pieces(Color(c), PieceType(pt)) * MIX[pt - KNIGHT];
+    }
+    for (int t = 0; t < CORRECTION_TABLES; ++t) {
+        const std::uint64_t mixed = (keys[t] ^ (keys[t] >> 32)) * MIX[0];
+        slots[t] = (t * 2 + pos_.side_to_move()) * CORRECTION_SIZE + int(mixed >> 50);
+    }
+}
+
+int Searcher::corrected_eval() const {
+    const int raw = evaluate(pos_);
+    if (!CORRECTION_HIST) return raw;
+    int slots[CORRECTION_TABLES];
+    correction_slots(slots);
+    int sum = 0;
+    for (int slot : slots) sum += correction_[slot];
+    return std::min(std::max(raw + sum / CORRECTION_DIVISOR, -MATE_THRESHOLD + 1), MATE_THRESHOLD - 1);
+}
+
+// `error` : score de la recherche moins eval statique (deja corrigee). Les
+// tables se partagent ainsi l'erreur au lieu de la compter trois fois.
+void Searcher::update_correction(int error, int depth) {
+    const int capped = std::min(std::max(error, -1000), 1000);
+    const int bonus = std::min(std::max(capped * depth / 8, -CORRECTION_LIMIT / 4), CORRECTION_LIMIT / 4);
+    int slots[CORRECTION_TABLES];
+    correction_slots(slots);
+    for (int slot : slots) {
+        std::int16_t& entry = correction_[slot];
+        entry = std::int16_t(entry + bonus - entry * std::abs(bonus) / CORRECTION_LIMIT);
+    }
 }
 
 void Searcher::record_killer(Move m, int ply) {
@@ -261,11 +421,12 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     ponder_search_ = pondering_;
     ponderhit_ms_ = -1;
     ponder_stop_ = false;
-    std::fill(tt_.begin(), tt_.end(), TTEntry{0, 0, 0, 0, NO_MOVE});
+    ++generation_;  // toute la table redevient vide (0 : entree jamais ecrite)
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
         for (auto& by_to : by_from)
             for (int& value : by_to) value = 0;
+    if (CONT_HIST_PLIES) std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
 
     SearchResult result;
     MoveList legal;
@@ -288,6 +449,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     int stable_depths = 0;  // profondeurs consecutives sans changement du meilleur coup
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
         double iteration_started = elapsed_ms();
+        root_depth_ = depth;
         partial_best_ = NO_MOVE;
         Move move = NO_MOVE;
         int score = 0;
@@ -365,6 +527,7 @@ void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& 
     best_score = -INFINITE_SCORE;
     for (int index = 0; index < moves.size; ++index) {
         Move m = moves.moves[index];
+        moved_[0] = moved_index(m);
         pos_.make_move(m);
         int score;
         if (index == 0) {
@@ -386,7 +549,7 @@ void Searcher::search_root(int depth, Move previous_best, Move& best_move, int& 
     }
 }
 
-int Searcher::negamax(int depth, int alpha, int beta, int ply) {
+int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, Move excluded) {
     ++nodes_;
     check_time();
 
@@ -398,9 +561,17 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     const bool pv = beta - alpha > 1;
     const std::uint64_t key = pos_.key();
     Move tt_move = NO_MOVE;
+    int tt_score = 0, tt_depth = -1;
+    bool tt_lower = false;  // le score de la table est exact ou un minorant
+    bool tt_upper = false;  // le score de la table est exact ou un majorant
     if (const TTEntry* entry = probe(key)) {
         tt_move = entry->move;
-        if (entry->depth >= depth) {
+        tt_score = from_tt_score(entry->score, ply);
+        tt_depth = entry->depth;
+        tt_lower = entry->flag != UPPER;
+        tt_upper = entry->flag != LOWER;
+        // Le score de la table vaut pour tous les coups, pas sans `excluded`.
+        if (entry->depth >= depth && excluded == NO_MOVE) {
             int score = from_tt_score(entry->score, ply);
             if (entry->flag == EXACT) return score;
             if (entry->flag == LOWER && score > alpha) alpha = score;
@@ -414,21 +585,30 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
 
     if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
 
-    const bool in_check = pos_.in_check();
-    const int static_eval = in_check ? -INFINITE_SCORE : evaluate(pos_);
+    const bool in_check = known_check >= 0 ? known_check != 0 : pos_.in_check();
+    const int static_eval = in_check ? -INFINITE_SCORE : corrected_eval();
+    // Estimation pour la reverse futility et le null move : le score de la table
+    // vient d'une recherche, il est plus fiable dans le sens que sa borne garantit.
+    int eval = static_eval;
+    if (TT_EVAL && !in_check && tt_depth >= 0 && std::abs(tt_score) < MATE_THRESHOLD &&
+        (tt_score > eval ? tt_lower : tt_upper))
+        eval = tt_score;
 
     // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
     // camp au trait resterait au-dessus de beta.
-    if (!pv && !in_check && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
-        static_eval - RFP_MARGIN * depth >= beta)
-        return static_eval;
+    if (!pv && !in_check && excluded == NO_MOVE && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
+        eval - RFP_MARGIN * depth >= beta)
+        return eval;
 
     // Null move : on cede le trait. Hors PV, interdit en echec, inutile si
     // l'eval statique est deja sous beta, et desactive quand le camp au trait
     // n'a que des pions (zugzwang).
-    if (!pv && depth >= NULL_MOVE_MIN_DEPTH && !in_check && beta < MATE_THRESHOLD && static_eval >= beta &&
-        pos_.has_non_pawn_material()) {
-        const int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
+    if (!pv && depth >= NULL_MOVE_MIN_DEPTH && !in_check && excluded == NO_MOVE && beta < MATE_THRESHOLD &&
+        eval >= beta && pos_.has_non_pawn_material()) {
+        int reduction = NULL_MOVE_BASE_REDUCTION + depth / NULL_MOVE_DEPTH_DIVISOR;
+        if (NULL_MOVE_EVAL_DIVISOR)
+            reduction += std::min((eval - beta) / NULL_MOVE_EVAL_DIVISOR, NULL_MOVE_EVAL_MAX);
+        moved_[ply] = -1;
         pos_.make_null_move();
         int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
         pos_.unmake_null_move();
@@ -439,7 +619,6 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     generate_pseudo_legal(pos_, moves);
     int scores[256];
     for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], tt_move, ply);
-    sort_moves(moves, scores);
 
     int best_score = -INFINITE_SCORE;
     Move best_move = NO_MOVE;
@@ -448,8 +627,31 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     Move quiets_tried[MAX_QUIETS_TRACKED];
     int quiet_count = 0;
     for (int i = 0; i < moves.size; ++i) {
-        Move m = moves.moves[i];
+        Move m = pick_move(moves, scores);
+        if (m == excluded) continue;
         const bool capture = is_capture(m);
+        // A calculer avant de jouer le coup.
+        const bool losing_capture = capture && !pv && !in_check && legal_count > 0 && depth <= SEE_MAX_DEPTH &&
+                                    !see_ge(pos_, m, -SEE_MARGIN * depth);
+
+        // Extension singuliere : on recherche les autres coups en profondeur
+        // reduite, sous le score de la table. S'ils echouent tous, ce coup est
+        // le seul bon et merite un demi-coup de plus (deux s'il l'est de loin).
+        int singular = 0;
+        if (SINGULAR_MIN_DEPTH && depth >= SINGULAR_MIN_DEPTH && m == tt_move && excluded == NO_MOVE && tt_lower &&
+            tt_depth >= depth - 3 && std::abs(tt_score) < MATE_THRESHOLD && ply < 2 * root_depth_ &&
+            ply < MAX_PLY - 8) {
+            const int target = tt_score - SINGULAR_MARGIN * depth;
+            const int others = negamax((depth - 1) / 2, target - 1, target, ply, in_check, m);
+            if (others < target)
+                singular = !pv && others < target - SINGULAR_DOUBLE_MARGIN ? 2 : 1;
+            else if (target >= beta && !pv)
+                return target;  // plusieurs coups depassent beta : coupure
+            else if (tt_score >= beta)
+                singular = -1;  // d'autres coups se valent : on creuse moins
+        }
+
+        const int moved = moved_index(m);
         pos_.make_move(m);
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
@@ -468,20 +670,28 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
             continue;
         }
 
+        // Prise perdante : un sacrifice qui donne echec reste cherche.
+        if (losing_capture && !gives_check && best_score > -MATE_THRESHOLD) {
+            pos_.unmake_move(m);
+            continue;
+        }
+
         // Extension d'echec : une sequence forcee ne doit pas etre tronquee.
-        const int extension = (gives_check && ply < MAX_PLY - 8) ? 1 : 0;
+        const int extension = std::max(singular, (gives_check && ply < MAX_PLY - 8) ? 1 : singular);
+        moved_[ply] = moved;
         const int new_depth = depth - 1 + extension;
         int score;
         if (index == 0) {
-            score = -negamax(new_depth, -beta, -alpha, ply + 1);
+            score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
             if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet)
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
-            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1);
-            if (reduction && score > alpha) score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1);
-            if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1);
+            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, gives_check);
+            if (reduction && score > alpha)
+                score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1, gives_check);
+            if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
         }
         pos_.unmake_move(m);
 
@@ -496,8 +706,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
             if (quiet) {
                 record_killer(m, ply);
                 const int bonus = std::min(16 * depth * depth + 32 * depth + 16, HISTORY_BONUS_MAX);
-                update_history(m, bonus);
-                for (int q = 0; q < quiet_count; ++q) update_history(quiets_tried[q], -bonus);
+                update_history(m, bonus, ply);
+                for (int q = 0; q < quiet_count; ++q) update_history(quiets_tried[q], -bonus, ply);
             }
             break;
         }
@@ -505,11 +715,22 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply) {
     }
 
     // Le mat se mesure en demi-coups : preferer un mat proche, repousser le sien.
-    if (legal_count == 0) return in_check ? -MATE_SCORE + ply : 0;
+    if (legal_count == 0) {
+        if (excluded != NO_MOVE) return alpha_origin;  // aucun autre coup : le coup exclu est force
+        return in_check ? -MATE_SCORE + ply : 0;
+    }
+    if (excluded != NO_MOVE) return best_score;  // recherche partielle : rien a retenir
 
     std::uint8_t flag = best_score <= alpha_origin ? UPPER : (best_score >= beta ? LOWER : EXACT);
+    // L'ecart ne renseigne sur l'eval que s'il ne vient pas d'une prise, et
+    // dans le sens que la borne garantit.
+    if (CORRECTION_HIST && !in_check && std::abs(best_score) < MATE_THRESHOLD &&
+        (flag == UPPER ? best_score <= static_eval : best_score > static_eval && !is_capture(best_move)))
+        update_correction(best_score - static_eval, depth);
+
+    if (TT_KEEP_MOVE && flag == UPPER && tt_move != NO_MOVE) best_move = tt_move;
     TTEntry& slot = tt_[key & tt_mask_];
-    slot = TTEntry{key, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
+    slot = TTEntry{key, generation_, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
     return best_score;
 }
 
@@ -517,7 +738,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     ++nodes_;
     check_time();
 
-    const int stand_pat = evaluate(pos_);
+    const int stand_pat = corrected_eval();
     // On suppose qu'il existe toujours un coup au moins aussi bon que « ne
     // rien faire » : faux en zugzwang, mais approximation standard.
     if (stand_pat >= beta) return stand_pat;
@@ -528,17 +749,18 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     generate_captures(pos_, captures);
     int scores[256];
     for (int i = 0; i < captures.size; ++i) scores[i] = capture_score(captures.moves[i]);
-    sort_moves(captures, scores);
 
     int best_score = stand_pat;
     for (int i = 0; i < captures.size; ++i) {
-        Move m = captures.moves[i];
+        Move m = pick_move(captures, scores);
         // Delta pruning : meme en empochant la piece prise, ce coup ne
         // remonte pas jusqu'a alpha.
         PieceType victim = move_flag(m) == EN_PASSANT ? PAWN : type_of(pos_.piece_on(move_to(m)));
         int gain = piece_value(victim);
         if (is_promotion(m)) gain += piece_value(promotion_type(m)) - piece_value(PAWN);
         if (stand_pat + gain + DELTA_MARGIN < alpha) continue;
+        // Prise perdante : l'adversaire reprend et le camp au trait y laisse du materiel.
+        if (QS_SEE && !see_ge(pos_, m, 0)) continue;
 
         pos_.make_move(m);
         if (!pos_.was_legal()) {
@@ -578,11 +800,23 @@ const std::vector<TuneParam>& tune_params() {
         {"NULL_MOVE_MIN_DEPTH", &NULL_MOVE_MIN_DEPTH, 1, 8},
         {"NULL_MOVE_BASE_REDUCTION", &NULL_MOVE_BASE_REDUCTION, 1, 6},
         {"NULL_MOVE_DEPTH_DIVISOR", &NULL_MOVE_DEPTH_DIVISOR, 2, 12},
+        {"NULL_MOVE_EVAL_DIVISOR", &NULL_MOVE_EVAL_DIVISOR, 0, 1000},
+        {"TT_EVAL", &TT_EVAL, 0, 1},
+        {"TT_KEEP_MOVE", &TT_KEEP_MOVE, 0, 1},
         {"RFP_MAX_DEPTH", &RFP_MAX_DEPTH, 1, 12},
         {"RFP_MARGIN", &RFP_MARGIN, 10, 300},
         {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
         {"FUTILITY_BASE", &FUTILITY_BASE, 0, 400},
         {"FUTILITY_MARGIN", &FUTILITY_MARGIN, 10, 400},
+        {"SEE_MAX_DEPTH", &SEE_MAX_DEPTH, 0, 12},
+        {"SEE_MARGIN", &SEE_MARGIN, 0, 400},
+        {"QS_SEE", &QS_SEE, 0, 1},
+        {"CONT_HIST_PLIES", &CONT_HIST_PLIES, 0, 2},
+        {"CORRECTION_HIST", &CORRECTION_HIST, 0, 1},
+        {"CORRECTION_DIVISOR", &CORRECTION_DIVISOR, 4, 128},
+        {"SINGULAR_MIN_DEPTH", &SINGULAR_MIN_DEPTH, 0, 20},
+        {"SINGULAR_MARGIN", &SINGULAR_MARGIN, 0, 20},
+        {"SINGULAR_DOUBLE_MARGIN", &SINGULAR_DOUBLE_MARGIN, 0, 400},
         {"LMR_MIN_MOVE", &LMR_MIN_MOVE, 1, 12},
         {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
         {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},

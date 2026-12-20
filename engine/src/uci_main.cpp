@@ -160,6 +160,7 @@ public:
             } else if (cmd == "ucinewgame") {
                 stop_search();
                 position_ = Position();
+                searcher_->new_game();
             } else if (cmd == "setoption") {
                 stop_search();
                 handle_setoption(in);

@@ -1,13 +1,16 @@
 // Evaluation par reseau NNUE, entraine par tools/train_nnue768.py.
 //
-// Architecture « 768 -> Hx2 -> 1 » avec SCReLU, H = 256 ou 512 (lu dans le fichier) :
+// Architecture « 768 -> Hx2 -> B » avec SCReLU, H = 256 ou 512 et B sorties (lus
+// dans le fichier) :
 //   - 768 entrees par perspective : (couleur relative, type de piece, case),
 //     le plateau etant retourne verticalement pour la perspective des Noirs ;
 //   - une couche de H neurones (l'accumulateur), aux poids partages entre
 //     les deux perspectives ; Position note les pieces qui changent a chaque
 //     coup et ne met l'accumulateur a jour qu'au moment d'evaluer ;
 //   - sortie : accumulateur du camp au trait puis celui de l'adversaire,
-//     SCReLU (clamp(x, 0, 1)^2), puis une couche lineaire vers un score.
+//     SCReLU (clamp(x, 0, 1)^2), puis une couche lineaire vers un score. Avec
+//     B > 1, chaque sortie a ses propres poids et le nombre de pieces sur
+//     l'echiquier choisit laquelle sert (une phase de jeu par sortie).
 //
 // Quantification (identique a l'export Python) : accumulateur en int16 a
 // l'echelle QA = 255, poids de sortie a l'echelle QB = 64, score final
@@ -76,8 +79,9 @@ void refresh(Accumulator& acc, const int* board);
 // `dst` = `src` mis a jour par `delta`, en une passe.
 void apply(const Accumulator& src, Accumulator& dst, const Delta& delta);
 
-// Score en centipions, du point de vue de `side_to_move`.
-int evaluate(const Accumulator& acc, Color side_to_move);
+// Score en centipions, du point de vue de `side_to_move`. `piece_count` (rois
+// compris) choisit la sortie du reseau.
+int evaluate(const Accumulator& acc, Color side_to_move, int piece_count);
 
 }  // namespace nnue
 }  // namespace chess

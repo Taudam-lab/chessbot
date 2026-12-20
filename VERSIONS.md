@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **11/12/2026**.
+État au **20/12/2026**.
 
 ## Résumé
 
@@ -24,6 +24,13 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v9-avx2` | 11/12/2026 (image `v23`, tag 21:13 UTC) | Même moteur et même réseau que la `v9-net2-512`, compilé en `x86-64-v3` (AVX2) au lieu de `x86-64-v2` : +12,8 % de n/s sur la VM du bot, recherche identique | – | – |
 | `v10-spsa` | 13/12/2026 (image `v24`, tag 18:54 UTC) | 11 constantes de recherche (élagages, LMR, delta pruning) réglées par SPSA ; même réseau, même livre. En arène contre la `v23` : +21 Elo [−3 ; +45] en 10+0.1, +28 [+6 ; +50] en 30+0.3 | – | – |
 | `v11-historique` | 13/12/2026 (image `v25`, tag 20:32 UTC) | Pénalité d'historique + mise à jour gravity pour l'ordre des coups calmes, par-dessus la `v10-spsa`. +10 Elo [−4 ; +23] en arène contre le moteur de la `v24` (1 200 parties en 10+0.1) : gain probable, pas démontré | – | – |
+| `v11-vitesse` | 13/12/2026 (image `v26`, tag 21:19 UTC) | Même jeu que la `v11-historique`, +11,4 % de n/s sur la VM du bot : choix des coups sans tri complet, échec transmis au fils, SCReLU en AVX2. Pas de match d'arène (recherche identique) | – | – |
+| `v12-prises-perdantes` | 13/12/2026 (image `v27`, tag 22:04 UTC) | Élagage des prises perdantes (échange statique) en quiescence et dans les 4 derniers demi-coups, par-dessus la `v11-vitesse`. +34 Elo [+17 ; +52] en arène contre le moteur de la `v25` (737 parties en 10+0.1) | – | – |
+| `v13-correction-singulieres` | 14/12/2026 (image `v28`, tag 20:09 UTC) | Historique de correction de l'éval statique et extensions singulières (dès la profondeur 8), par-dessus la `v12-prises-perdantes`. +70 Elo [+48 ; +92] en arène contre le moteur de la `v27` (500 parties en 10+0.1) | – | – |
+| `v14-hash-256` | 14/12/2026 (image `v29`, tag 22:12 UTC) | Table de transposition de 256 Mo au lieu de 16, non vidée entre les recherches ; sinon jeu identique à la `v13-correction-singulieres`. +44 Elo [+23 ; +64] en arène contre la `v28` en 60+1 (400 parties) | – | – |
+| `v15-sorties-par-phase` | 15/12/2026 (image `v30`, tag 22:07 UTC) | Réseau `net2-512-s8` : mêmes données et couche cachée que `net2-512`, mais 8 sorties selon le nombre de pièces ; moteur de la `v14-hash-256`. +13 [+3 ; +24] Elo en arène contre `net2-512` en 10+0.1 (2 054 parties) | – | – |
+| `v16-donnees-gen3` | 19/12/2026 (image `v31`, tag 10:56 UTC) | Réseau `net23-512-s8` : même architecture que `net2-512-s8`, entraîné sur la gen 2 et la gen 3 (661 M de positions jouées par la `v15` avec `net2-512-s8`) ; moteur de la `v15`. +68 [+54 ; +82] Elo en arène contre `net2-512-s8` en 10+0.1 (1 200 parties) | – | – |
+| `v17-nullmove-table` | 20/12/2026 (image `v32`, tag 19:22 UTC) | Réduction du null move selon l'avance sur beta (un demi-coup par tranche de 200 centipions, 3 au plus) et coup de la table gardé quand aucun coup n'atteint alpha, par-dessus la `v16-donnees-gen3`. +33 [+20 ; +47] Elo en arène contre la `v31` en 10+0.1 (1 000 parties) ; chacun seul : +20 et +21 | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -62,6 +69,13 @@ ci-dessous a disparu le 23/11/2026.
 | 11/12 | `v23` | Version `v9-avx2` : moteur compilé en `x86-64-v3` (AVX2), sinon identique à la `v22`. Retour arrière : image `v22` |
 | 13/12 | `v24` (commit `7c4360b`) | Version `v10-spsa` : constantes de recherche réglées par SPSA, aussi exposées en options UCI ; sinon identique à la `v23`. Retour arrière : image `v23` |
 | 13/12 | `v25` (commit `d3549b3`) | Version `v11-historique` : pénalité d'historique + gravity, sinon identique à la `v24`. Retour arrière : image `v24` |
+| 13/12 | `v26` (commit `dcc3a71`) | Version `v11-vitesse` : moteur plus rapide, recherche identique à la `v25`. Retour arrière : image `v25` |
+| 13/12 | `v27` (commit `15f5fe8`) | Version `v12-prises-perdantes` : élagage des prises perdantes, sinon identique à la `v26`. Retour arrière : image `v26` |
+| 14/12 | `v28` (commit `3ce37f3`) | Version `v13-correction-singulieres` : historique de correction + extensions singulières, sinon identique à la `v27`. Retour arrière : image `v27` |
+| 14/12 | `v29` (commit `c4aa5f4`) | Version `v14-hash-256` : `Hash: 256` et table non vidée entre les recherches, sinon identique à la `v28`. Retour arrière : image `v28` |
+| 15/12 | `v30` (commit `418205e`) | Version `v15-sorties-par-phase` : réseau `net2-512-s8` (format 2, illisible par les images `v29` et antérieures). Retour arrière : image `v29`, qui contient son propre réseau |
+| 19/12 | `v31` (commit `34dba81`) | Version `v16-donnees-gen3` : réseau `net23-512-s8`. Retour arrière : image `v30` |
+| 20/12 | `v32` (commit `157414a`) | Version `v17-nullmove-table` : null move selon l'avance, coup de la table gardé sur un échec bas ; même réseau que la `v31`. Retour arrière : image `v31` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 

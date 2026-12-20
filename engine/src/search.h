@@ -91,9 +91,16 @@ public:
     // reproductibles, sinon tiree de l'horloge.
     void set_seed(std::uint64_t seed) { rng_state_ = seed ? seed : 1; }
 
+    // Nouvelle partie : oublie ce qui est garde d'un coup a l'autre
+    // (historique de correction).
+    void new_game();
+
 private:
     struct TTEntry {
         std::uint64_t key;
+        // Recherche qui a ecrit l'entree : une entree d'une autre recherche compte
+        // comme vide. Meme jeu qu'en vidant la table, sans le cout du vidage.
+        std::uint32_t generation;
         std::int32_t score;
         std::int16_t depth;
         std::uint8_t flag;
@@ -102,7 +109,11 @@ private:
 
     struct TimeUp {};
 
-    int negamax(int depth, int alpha, int beta, int ply);
+    // `known_check` : le camp au trait est-il en echec (1 / 0), si l'appelant
+    // l'a deja calcule ; -1 sinon.
+    // `excluded` : coup a ignorer, pour verifier que le coup de la table est
+    // nettement meilleur que les autres (extensions singulieres).
+    int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE);
     int quiescence(int alpha, int beta, int ply);
     void search_root(int depth, Move previous_best, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
@@ -114,7 +125,13 @@ private:
     double elapsed_ms() const;
     std::vector<Move> principal_variation(Move first, int max_length);
     void record_killer(Move m, int ply);
-    void update_history(Move m, int bonus);
+    void update_history(Move m, int bonus, int ply);
+    int corrected_eval() const;
+    void update_correction(int error, int depth);
+    // Numero « piece, case d'arrivee » du coup joue `back` demi-coups avant le
+    // noeud `ply` ; -1 si inconnu (avant la racine) ou coup nul.
+    int previous_move(int ply, int back) const { return ply >= back ? moved_[ply - back] : -1; }
+    int moved_index(Move m) const { return pos_.piece_on(move_from(m)) * 64 + move_to(m); }
     std::uint64_t next_random();
 
     TTEntry* probe(std::uint64_t key);
@@ -123,8 +140,21 @@ private:
     SearchLimits limits_;
     std::vector<TTEntry> tt_;
     std::uint64_t tt_mask_ = 0;
+    std::uint32_t generation_ = 0;
     Move killers_[2 * MAX_PLY + 8][2];
     int history_[2][64][64];
+    // Historique de continuation : valeur d'un coup calme (piece, arrivee)
+    // sachant un coup precedent (piece, arrivee). Table a plat, par coup precedent.
+    static constexpr int PIECE_SQUARES = 12 * 64;
+    std::vector<std::int16_t> continuation_;
+    int moved_[2 * MAX_PLY + 8];  // coup joue a chaque demi-coup de la branche
+    // Historique de correction : erreur habituelle de l'eval statique, par camp
+    // au trait, selon les pions puis les pieces de chaque camp.
+    static constexpr int CORRECTION_SIZE = 1 << 14;
+    static constexpr int CORRECTION_TABLES = 3;
+    std::vector<std::int16_t> correction_;
+    void correction_slots(int (&slots)[CORRECTION_TABLES]) const;
+    int root_depth_ = 0;
     std::uint64_t nodes_ = 0;
     Move partial_best_ = NO_MOVE;
     std::atomic<bool> stop_requested_{false};

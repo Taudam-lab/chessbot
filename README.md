@@ -20,19 +20,19 @@ Où trouver quoi :
 **Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un seul cœur.
 
 - approfondissement itératif (un coup jouable à tout instant) et recherche à fenêtre nulle (PVS) ;
-- table de transposition (16 Mo par défaut, vidée à chaque coup) ;
+- table de transposition (256 Mo en production, 16 par défaut ; chaque recherche repart d'une table vide) ;
 - tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, heuristique d'historique ;
 - élagages : reverse futility, futility, null move adaptatif, Late Move Reductions ;
 - extension d'échec, quiescence avec delta pruning ;
 - réflexion sur le temps adverse (ponder).
 
-**Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 1` (SCReLU), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
+**Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 8` (SCReLU, une sortie par tranche de nombre de pièces), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
 
 **Gestion du temps** : chaque coup dépense une part de la pendule qui grandit au fil de la partie (1/45 au début, 1/25 à partir du coup 40), plus 80 % de l'incrément. La recherche s'allonge si le meilleur coup change ou si le score chute, et se raccourcit s'il est stable.
 
 ### Version en production
 
-`v11-historique` (image `v25`, depuis le 13/12/2026) : réseau `net2-512`, constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v17-nullmove-table` (image `v32`, depuis le 20/12/2026) : réseau `net23-512-s8` (données jouées par le moteur lui-même), constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo, null move réduit selon l'avance. Les étapes marquantes, mesurées en arène contre la version précédente :
 
 | Version | Changement | Elo en arène (95 %) |
 |---|---|---|
@@ -44,6 +44,12 @@ Où trouver quoi :
 | v9 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
 | v10 | constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
 | v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
+| v12 | élagage des prises perdantes | +34 [+17 ; +52] |
+| v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
+| v14 | table de transposition de 256 Mo au lieu de 16 | +44 [+23 ; +64] en 60+1 |
+| v15 | 8 sorties du réseau selon le nombre de pièces (`net2-512-s8`) | +13 [+3 ; +24] |
+| v16 | réseau `net23-512-s8`, entraîné aussi sur des parties du moteur actuel (gen 3) | +68 [+54 ; +82] |
+| v17 | null move réduit selon l'avance, coup de la table gardé sur un échec bas | +33 [+20 ; +47] |
 
 Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
 
@@ -62,10 +68,10 @@ Moteur C++ (g++ et make ; sous Windows, MinGW et `mingw32-make`) :
 
 ```bash
 cd engine && make && cd ..
-python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net2-512.bin --bot-b hard --games 10
+python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net23-512-s8.bin --bot-b hard --games 10
 ```
 
-`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net2-512.bin`.
+`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net23-512-s8.bin`.
 
 ### Les bots de l'arène
 
@@ -145,7 +151,7 @@ Un changement de la recherche ou du réseau se juge en arène, à temps égal, a
 ```bash
 # cpp = engine/ au dernier commit, cpp-dev = engine/ de l'arbre de travail, même réseau des deux côtés
 bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp \
-  --eval-a lichess-bot-service/net2-512.bin --eval-b lichess-bot-service/net2-512.bin \
+  --eval-a lichess-bot-service/net23-512-s8.bin --eval-b lichess-bot-service/net23-512-s8.bin \
   --tc 10+0.1 --openings --games 400
 ```
 
@@ -168,7 +174,10 @@ bash tools/gcp_train.sh --name net3 -- --hidden 512 --epochs 8 --shuffle-files 3
 |---|---|---|---|
 | `net1` | 256 | 48,9 M de positions, jouées avec l'évaluation classique | 6 |
 | `net2` | 256 | 600 M de positions, jouées avec `net1` | 4 |
-| `net2-512` (en production) | 512 | les mêmes que `net2` | 8 |
+| `net2-512` | 512 | les mêmes que `net2` | 8 |
+| `net2-512-s8` | 512, 8 sorties | les mêmes que `net2` | 8 |
+| `net3-512-s8` | 512, 8 sorties | 661 M de positions (gen 3), jouées avec `net2-512-s8` | 8 |
+| `net23-512-s8` (en production) | 512, 8 sorties | gen 2 + gen 3 : 1,26 milliard de positions | 8 |
 
 ## Outils
 
@@ -229,7 +238,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 
 ```
 engine/               moteur C++ (production)
-lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net2-512.bin
+lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23-512-s8.bin
   gcp/                construction (Cloud Build) et démarrage de la VM
 app/
   uci.py              pont UCI du moteur Python
