@@ -3,7 +3,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <new>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +28,9 @@ namespace {
 
 // Constantes des elagages et de la LMR : valeurs du reglage SPSA du 10-12/12/2026
 // (tools/spsa.py, 6000 paires en 10+0.1 avec net2), reglables en options UCI.
+// Singulieres, correction, aspiration, IIR et null move selon l'avance : second
+// reglage SPSA du 20-21/12/2026 (5000 paires, net23) : +21 Elo [+7 ; +35] contre
+// les valeurs precedentes (930 parties).
 
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
@@ -34,7 +43,7 @@ int NULL_MOVE_DEPTH_DIVISOR = 4;
 // Un demi-coup de reduction en plus par tranche de NULL_MOVE_EVAL_DIVISOR
 // centipions d'avance sur beta, 3 au plus (0 : desactive). Seul : +20 Elo
 // [+6 ; +34] contre la v31 (883 parties en 10+0.1).
-int NULL_MOVE_EVAL_DIVISOR = 200;
+int NULL_MOVE_EVAL_DIVISOR = 185;
 constexpr int NULL_MOVE_EVAL_MAX = 3;
 // TT_EVAL = 1 : pour la reverse futility et le null move, le score de la table
 // remplace l'eval statique quand sa borne la contredit (0 : desactive). Pas
@@ -67,13 +76,13 @@ int CONT_HIST_PLIES = 0;
 // entrees est divisee par CORRECTION_DIVISOR pour donner des centipions.
 // Seul : +31 Elo [+9 ; +53].
 int CORRECTION_HIST = 1;
-int CORRECTION_DIVISOR = 16;
+int CORRECTION_DIVISOR = 19;
 // Extensions singulieres : le coup de la table est prolonge si tous les autres
 // restent sous son score moins SINGULAR_MARGIN par demi-coup (profondeur
 // minimale 0 : desactive). Seules : +36 Elo [+14 ; +58].
-int SINGULAR_MIN_DEPTH = 8;
-int SINGULAR_MARGIN = 2;
-int SINGULAR_DOUBLE_MARGIN = 20;
+int SINGULAR_MIN_DEPTH = 6;
+int SINGULAR_MARGIN = 1;
+int SINGULAR_DOUBLE_MARGIN = 19;
 int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
 // Historique dans la LMR : la reduction baisse d'un demi-coup par tranche de
@@ -84,12 +93,12 @@ constexpr int LMR_MAX_REDUCTION = 4;
 // Fenetres d'aspiration : a partir de ASPIRATION_MIN_DEPTH, la racine est
 // cherchee dans [score precedent - delta ; + delta], fenetre doublee a chaque
 // echec (delta 0 : desactive, fenetre infinie). Seules : +31 Elo [+12 ; +51].
-int ASPIRATION_DELTA = 25;
+int ASPIRATION_DELTA = 26;
 int ASPIRATION_MIN_DEPTH = 5;
 // Reduction iterative interne (IIR) : sans coup de la table, la position n'a
 // sans doute pas ete cherchee, on la cherche un demi-coup moins profond a
 // partir de IIR_MIN_DEPTH (0 : desactive). Seule : +38 Elo [+17 ; +60].
-int IIR_MIN_DEPTH = 4;
+int IIR_MIN_DEPTH = 3;
 // Elagage par l'historique : pres des feuilles, hors PV, un coup calme dont
 // l'historique est sous -HIST_PRUNE_MARGIN par demi-coup n'est pas cherche
 // (profondeur 0 : desactive). A 3 : -27 Elo [-49 ; -5], ecarte.
@@ -118,14 +127,18 @@ constexpr double INCREMENT_SHARE = 0.8;
 // de partie, il decroit lineairement jusqu'au coup MOVES_TO_GO_LATE_MOVE. Un
 // diviseur fixe (30) faisait fondre la pendule entre les coups 10 et 30 : le
 // bot jouait ensuite la fin de partie sur l'increment.
-constexpr double MOVES_TO_GO_OPENING = 45;
-constexpr double MOVES_TO_GO_LATE = 25;
+// Reglables en options UCI (TIME_MTG_OPENING, TIME_MTG_LATE) pour l'arene.
+int TIME_MTG_OPENING = 45;
+int TIME_MTG_LATE = 25;
 constexpr int MOVES_TO_GO_LATE_MOVE = 40;
 constexpr double HARD_LIMIT_FACTOR = 4.0;
 constexpr double NEXT_DEPTH_COST = 3.0;
 // Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
 // profondeur : elle couterait 2 a 3 fois la precedente et le depasserait.
-constexpr double NEW_DEPTH_SHARE = 0.5;
+// En pourcentage, reglable en option UCI. A 50 %, une recherche ne prenait sur
+// Lichess que 49 % de sa limite souple en mediane ; 70 % : +20 Elo [+5 ; +36]
+// (629 parties en 30+0.3).
+int TIME_NEW_DEPTH_PCT = 70;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
@@ -211,7 +224,7 @@ double extension_factor(double best_move_changes, int stable_depths, int previou
 // Coups restants estimes au coup `fullmove` de la partie.
 double moves_to_go(int fullmove) {
     double progress = std::min(std::max(fullmove - 1, 0), MOVES_TO_GO_LATE_MOVE - 1) / double(MOVES_TO_GO_LATE_MOVE - 1);
-    return MOVES_TO_GO_OPENING + (MOVES_TO_GO_LATE - MOVES_TO_GO_OPENING) * progress;
+    return TIME_MTG_OPENING + double(TIME_MTG_LATE - TIME_MTG_OPENING) * progress;
 }
 
 // Un score de mat est stocke relativement au noeud ou il a ete trouve, pour
@@ -294,7 +307,22 @@ Searcher::Searcher(int tt_megabytes) {
     std::size_t entries = 1;
     std::size_t budget = std::size_t(std::max(tt_megabytes, 1)) * 1024 * 1024 / sizeof(TTEntry);
     while (entries * 2 <= budget) entries *= 2;
-    tt_.resize(entries);
+    // Avec des pages de 4 Ko, presque chaque sondage d'une grande table rate
+    // aussi le TLB. Sous Linux, la table est alignee sur 2 Mo et marquee pour
+    // les grandes pages avant d'etre touchee (la VM du bot est en THP
+    // « madvise » : sans cette demande, aucune). Remise a zero = entrees vides.
+    constexpr std::size_t HUGE_PAGE = 2 * 1024 * 1024;
+    const std::size_t bytes = (entries * sizeof(TTEntry) + HUGE_PAGE - 1) / HUGE_PAGE * HUGE_PAGE;
+    void* memory = nullptr;
+#if defined(__linux__)
+    if (posix_memalign(&memory, HUGE_PAGE, bytes) != 0) memory = nullptr;
+    if (memory) madvise(memory, bytes, MADV_HUGEPAGE);
+#else
+    memory = std::malloc(bytes);
+#endif
+    if (!memory) throw std::bad_alloc();
+    std::memset(memory, 0, bytes);
+    tt_.reset(static_cast<TTEntry*>(memory));
     tt_mask_ = entries - 1;
     rng_state_ = std::uint64_t(now_ticks()) | 1;
     continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
@@ -534,7 +562,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         if (now >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
-        if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
+        if (soft_deadline < hard_deadline_ms_ && now >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
         if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
@@ -657,6 +685,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
             reduction += std::min((eval - beta) / NULL_MOVE_EVAL_DIVISOR, NULL_MOVE_EVAL_MAX);
         moved_[ply] = -1;
         pos_.make_null_move();
+        prefetch_tt();
         int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
@@ -702,6 +731,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         const bool quiet = !capture && !is_promotion(m);
         const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
         pos_.make_move(m);
+        prefetch_tt();
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
             continue;
@@ -887,6 +917,9 @@ const std::vector<TuneParam>& tune_params() {
         {"IIR_MIN_DEPTH", &IIR_MIN_DEPTH, 0, 20},
         {"HIST_PRUNE_DEPTH", &HIST_PRUNE_DEPTH, 0, 12},
         {"HIST_PRUNE_MARGIN", &HIST_PRUNE_MARGIN, 0, 16384},
+        {"TIME_MTG_OPENING", &TIME_MTG_OPENING, 5, 100},
+        {"TIME_MTG_LATE", &TIME_MTG_LATE, 5, 100},
+        {"TIME_NEW_DEPTH_PCT", &TIME_NEW_DEPTH_PCT, 10, 100},
     };
     return params;
 }

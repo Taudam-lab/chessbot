@@ -2,6 +2,9 @@
 #
 #   make            compile build/taudambot, build/perft, build/tool et build/datagen
 #   make test       suite perft de reference (profondeur 5)
+#   make pgo PGO_NET=<reseau>
+#                   build/taudambot compile en deux passes, guide par le profil
+#                   de `taudambot bench` (recherche identique, plus rapide)
 #
 # Sous Windows avec MinGW : mingw32-make (le compilateur doit etre dans le PATH,
 # ex. C:\MinGW\bin). En production, le moteur est compile en 64 bits sous Linux.
@@ -40,6 +43,22 @@ $(BUILD)/tool$(EXE): $(ENGINE) src/tool_main.cpp $(HEADERS)
 $(BUILD)/datagen$(EXE): $(ENGINE) src/datagen_main.cpp $(HEADERS)
 	@mkdir -p $(BUILD) 2>/dev/null || mkdir $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ $(ENGINE) src/datagen_main.cpp $(LDFLAGS)
+
+# Compilation guidee par profil (PGO) : une premiere passe instrumentee joue
+# `taudambot bench`, la seconde se sert des compteurs (fichiers .gcda ranges a
+# cote de l'executable). Le profil depend du reseau : PGO_NET doit etre celui
+# de la production.
+PGO_NET ?=
+PGO_DEPTH ?= 13
+.PHONY: pgo
+pgo: $(ENGINE) src/uci_main.cpp $(HEADERS)
+	@mkdir -p $(BUILD) 2>/dev/null || mkdir $(BUILD)
+	rm -f $(BUILD)/taudambot$(EXE) $(BUILD)/taudambot*.gcda
+	$(CXX) $(CXXFLAGS) -fprofile-generate -o $(BUILD)/taudambot$(EXE) $(ENGINE) src/uci_main.cpp $(LDFLAGS)
+	./$(BUILD)/taudambot$(EXE) bench $(PGO_DEPTH) $(PGO_NET)
+	rm -f $(BUILD)/taudambot$(EXE)
+	$(CXX) $(CXXFLAGS) -fprofile-use -fprofile-correction -Wno-missed-profile -o $(BUILD)/taudambot$(EXE) $(ENGINE) src/uci_main.cpp $(LDFLAGS)
+	rm -f $(BUILD)/taudambot*.gcda
 
 .PHONY: all test clean
 test: $(BUILD)/perft$(EXE)
