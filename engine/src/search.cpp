@@ -28,6 +28,9 @@ namespace {
 
 // Constantes des elagages et de la LMR : valeurs du reglage SPSA du 10-12/12/2026
 // (tools/spsa.py, 6000 paires en 10+0.1 avec net2), reglables en options UCI.
+// Singulieres, correction, aspiration, IIR et null move selon l'avance : second
+// reglage SPSA du 20-21/12/2026 (5000 paires, net23) : +21 Elo [+7 ; +35] contre
+// les valeurs precedentes (930 parties).
 
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
@@ -40,7 +43,7 @@ int NULL_MOVE_DEPTH_DIVISOR = 4;
 // Un demi-coup de reduction en plus par tranche de NULL_MOVE_EVAL_DIVISOR
 // centipions d'avance sur beta, 3 au plus (0 : desactive). Seul : +20 Elo
 // [+6 ; +34] contre la v31 (883 parties en 10+0.1).
-int NULL_MOVE_EVAL_DIVISOR = 200;
+int NULL_MOVE_EVAL_DIVISOR = 185;
 constexpr int NULL_MOVE_EVAL_MAX = 3;
 // TT_EVAL = 1 : pour la reverse futility et le null move, le score de la table
 // remplace l'eval statique quand sa borne la contredit (0 : desactive). Pas
@@ -73,13 +76,13 @@ int CONT_HIST_PLIES = 0;
 // entrees est divisee par CORRECTION_DIVISOR pour donner des centipions.
 // Seul : +31 Elo [+9 ; +53].
 int CORRECTION_HIST = 1;
-int CORRECTION_DIVISOR = 16;
+int CORRECTION_DIVISOR = 19;
 // Extensions singulieres : le coup de la table est prolonge si tous les autres
 // restent sous son score moins SINGULAR_MARGIN par demi-coup (profondeur
 // minimale 0 : desactive). Seules : +36 Elo [+14 ; +58].
-int SINGULAR_MIN_DEPTH = 8;
-int SINGULAR_MARGIN = 2;
-int SINGULAR_DOUBLE_MARGIN = 20;
+int SINGULAR_MIN_DEPTH = 6;
+int SINGULAR_MARGIN = 1;
+int SINGULAR_DOUBLE_MARGIN = 19;
 int LMR_MIN_MOVE = 4;
 int LMR_DEEP_MOVE = 9;
 // Historique dans la LMR : la reduction baisse d'un demi-coup par tranche de
@@ -90,12 +93,12 @@ constexpr int LMR_MAX_REDUCTION = 4;
 // Fenetres d'aspiration : a partir de ASPIRATION_MIN_DEPTH, la racine est
 // cherchee dans [score precedent - delta ; + delta], fenetre doublee a chaque
 // echec (delta 0 : desactive, fenetre infinie). Seules : +31 Elo [+12 ; +51].
-int ASPIRATION_DELTA = 25;
+int ASPIRATION_DELTA = 26;
 int ASPIRATION_MIN_DEPTH = 5;
 // Reduction iterative interne (IIR) : sans coup de la table, la position n'a
 // sans doute pas ete cherchee, on la cherche un demi-coup moins profond a
 // partir de IIR_MIN_DEPTH (0 : desactive). Seule : +38 Elo [+17 ; +60].
-int IIR_MIN_DEPTH = 4;
+int IIR_MIN_DEPTH = 3;
 // Elagage par l'historique : pres des feuilles, hors PV, un coup calme dont
 // l'historique est sous -HIST_PRUNE_MARGIN par demi-coup n'est pas cherche
 // (profondeur 0 : desactive). A 3 : -27 Elo [-49 ; -5], ecarte.
