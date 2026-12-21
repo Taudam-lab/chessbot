@@ -51,6 +51,10 @@ Aucune défaite au temps. LLR +1,89 sur +2,94 quand le match a été arrêté, �
 Valeurs inscrites par défaut dans `engine/src/search.cpp` (nouveaux défauts = options testées sur 60 positions),
 image `v36`. Retour arrière : image `v35`.
 
+Match direct v36 contre v35 (`153f1a9` contre `9d7dbfb`, 10+0.1, SPRT [0 ; 5], VM `arena-20261221-224101`) lancé
+puis arrêté à la demande de l'utilisateur après 69 parties : 15 / 11 / 43, +20 [−30 ; +71], sans valeur de preuve.
+Le gain de la v36 sur la v35 reste donc non mesuré directement.
+
 ## Liens
 
 - Journaux : `chessbot-v32/data/spsa-20261221-131343-final.log`, `chessbot-v32/data/arena-20261221-204113-final.log`,
