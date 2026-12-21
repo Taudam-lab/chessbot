@@ -12,9 +12,16 @@ FROM debian:bookworm-slim AS engine
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ make \
     && rm -rf /var/lib/apt/lists/*
+# -flto=auto et `make pgo` (compilation guidee par le profil de `taudambot bench`
+# avec le reseau de production) : meme recherche, +16 % de n/s sur la t2d du bot
+# avec les grandes pages de la table (21/12/2026, docs/decisions/).
 COPY engine/ /engine/
+COPY lichess-bot-service/net23-512-s8.bin /engine/net.bin
 RUN make -C /engine clean \
-    && make -C /engine build/taudambot build/perft \
+    && make -C /engine pgo PGO_NET=/engine/net.bin \
+        CXXFLAGS="-O3 -std=c++14 -march=x86-64-v3 -flto=auto -Wall -Wextra" \
+        LDFLAGS="-static-libstdc++ -static-libgcc" \
+    && make -C /engine build/perft \
         CXXFLAGS="-O3 -std=c++14 -march=x86-64-v3 -Wall -Wextra" \
         LDFLAGS="-static-libstdc++ -static-libgcc" \
     # Le build echoue si la generation des coups est fausse sur cette plateforme.

@@ -3,7 +3,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <new>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -294,7 +300,22 @@ Searcher::Searcher(int tt_megabytes) {
     std::size_t entries = 1;
     std::size_t budget = std::size_t(std::max(tt_megabytes, 1)) * 1024 * 1024 / sizeof(TTEntry);
     while (entries * 2 <= budget) entries *= 2;
-    tt_.resize(entries);
+    // Avec des pages de 4 Ko, presque chaque sondage d'une grande table rate
+    // aussi le TLB. Sous Linux, la table est alignee sur 2 Mo et marquee pour
+    // les grandes pages avant d'etre touchee (la VM du bot est en THP
+    // « madvise » : sans cette demande, aucune). Remise a zero = entrees vides.
+    constexpr std::size_t HUGE_PAGE = 2 * 1024 * 1024;
+    const std::size_t bytes = (entries * sizeof(TTEntry) + HUGE_PAGE - 1) / HUGE_PAGE * HUGE_PAGE;
+    void* memory = nullptr;
+#if defined(__linux__)
+    if (posix_memalign(&memory, HUGE_PAGE, bytes) != 0) memory = nullptr;
+    if (memory) madvise(memory, bytes, MADV_HUGEPAGE);
+#else
+    memory = std::malloc(bytes);
+#endif
+    if (!memory) throw std::bad_alloc();
+    std::memset(memory, 0, bytes);
+    tt_.reset(static_cast<TTEntry*>(memory));
     tt_mask_ = entries - 1;
     rng_state_ = std::uint64_t(now_ticks()) | 1;
     continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
@@ -657,6 +678,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
             reduction += std::min((eval - beta) / NULL_MOVE_EVAL_DIVISOR, NULL_MOVE_EVAL_MAX);
         moved_[ply] = -1;
         pos_.make_null_move();
+        prefetch_tt();
         int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
@@ -702,6 +724,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         const bool quiet = !capture && !is_promotion(m);
         const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
         pos_.make_move(m);
+        prefetch_tt();
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
             continue;

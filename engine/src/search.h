@@ -9,7 +9,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -135,10 +137,23 @@ private:
     std::uint64_t next_random();
 
     TTEntry* probe(std::uint64_t key);
+    // Charge en cache l'entree de la position courante : appele juste apres un
+    // coup, le chargement se fait pendant les tests de legalite et d'echec,
+    // avant le sondage du noeud fils.
+    void prefetch_tt() const {
+#if defined(__GNUC__)
+        __builtin_prefetch(&tt_[pos_.key() & tt_mask_]);
+#endif
+    }
 
     Position pos_;
     SearchLimits limits_;
-    std::vector<TTEntry> tt_;
+    // Table de transposition, allouee a la main (voir le constructeur) pour
+    // pouvoir l'aligner et demander des grandes pages.
+    struct FreeDeleter {
+        void operator()(void* p) const { std::free(p); }
+    };
+    std::unique_ptr<TTEntry[], FreeDeleter> tt_;
     std::uint64_t tt_mask_ = 0;
     std::uint32_t generation_ = 0;
     Move killers_[2 * MAX_PLY + 8][2];

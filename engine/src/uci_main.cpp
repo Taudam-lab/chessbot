@@ -2,7 +2,8 @@
 //
 // Commandes gerees : uci, isready, ucinewgame, setoption (Hash, EvalFile), position
 // (startpos / fen, suivi de moves), go (wtime btime winc binc movestogo
-// movetime depth infinite ponder), ponderhit, stop, quit.
+// movetime depth infinite ponder), ponderhit, stop, quit. Hors UCI,
+// `taudambot bench [profondeur] [reseau]` mesure la vitesse (voir run_bench).
 //
 // La recherche tourne dans un thread a part : le moteur repond a isready et
 // obeit a stop / quit pendant qu'il reflechit. Une ligne `info` part a chaque
@@ -380,11 +381,53 @@ private:
     std::atomic<bool> stop_flag_{false};
 };
 
+// `taudambot bench [profondeur] [reseau]` : recherche a profondeur fixe sur
+// quelques positions, graine fixe. Le total de noeuds sert de signature (il ne
+// change que si la recherche change) ; la compilation guidee par profil
+// (`make pgo`) s'entraine sur cette commande.
+int run_bench(int depth, const char* network) {
+    if (network) {
+        std::string error;
+        if (!nnue::load(network, error)) {
+            std::fprintf(stderr, "reseau refuse : %s\n", error.c_str());
+            return 1;
+        }
+    }
+    const char* fens[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r1bqkb1r/pp1n1ppp/2p1pn2/3p4/2PP4/2N1PN2/PP3PPP/R1BQKB1R w KQkq - 0 6",
+        "r2q1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10",
+        "r1b2rk1/2q1bppp/p2p1n2/np2p3/3PP3/5N1P/PPBN1PP1/R1BQR1K1 b - - 0 13",
+        "2r3k1/pp3pp1/4p2p/3q4/3P4/P4Q1P/1P3PP1/2R3K1 w - - 0 25",
+        "8/5pk1/3r2p1/p6p/P1R4P/6P1/5PK1/8 w - - 0 40",
+    };
+    Searcher searcher(DEFAULT_HASH_MB);
+    std::uint64_t total_nodes = 0;
+    double total_ms = 0;
+    for (const char* fen : fens) {
+        Position pos;
+        pos.set_fen(fen);
+        searcher.set_seed(1);
+        searcher.new_game();
+        SearchLimits limits;
+        limits.max_depth = depth;
+        SearchResult r = searcher.search(pos, limits);
+        total_nodes += r.nodes;
+        total_ms += r.elapsed_ms;
+        std::printf("%-72s %-5s %10s noeuds %8.0f ms\n", fen, move_to_uci(r.best).c_str(),
+                    std::to_string(r.nodes).c_str(), r.elapsed_ms);
+    }
+    std::printf("noeuds %s  n/s %.0f\n", std::to_string(total_nodes).c_str(), total_nodes / (total_ms / 1000.0));
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     init_bitboards();
     init_eval();
+    if (argc > 1 && std::string(argv[1]) == "bench")
+        return run_bench(argc > 2 ? std::atoi(argv[2]) : 13, argc > 3 ? argv[3] : nullptr);
     Engine engine;
     engine.run();
     return 0;
