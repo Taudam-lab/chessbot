@@ -124,14 +124,18 @@ constexpr double INCREMENT_SHARE = 0.8;
 // de partie, il decroit lineairement jusqu'au coup MOVES_TO_GO_LATE_MOVE. Un
 // diviseur fixe (30) faisait fondre la pendule entre les coups 10 et 30 : le
 // bot jouait ensuite la fin de partie sur l'increment.
-constexpr double MOVES_TO_GO_OPENING = 45;
-constexpr double MOVES_TO_GO_LATE = 25;
+// Reglables en options UCI (TIME_MTG_OPENING, TIME_MTG_LATE) pour l'arene.
+int TIME_MTG_OPENING = 45;
+int TIME_MTG_LATE = 25;
 constexpr int MOVES_TO_GO_LATE_MOVE = 40;
 constexpr double HARD_LIMIT_FACTOR = 4.0;
 constexpr double NEXT_DEPTH_COST = 3.0;
 // Part du budget (prolonge) au-dela de laquelle on ne lance plus de nouvelle
 // profondeur : elle couterait 2 a 3 fois la precedente et le depasserait.
-constexpr double NEW_DEPTH_SHARE = 0.5;
+// En pourcentage, reglable en option UCI. A 50 %, une recherche ne prenait sur
+// Lichess que 49 % de sa limite souple en mediane ; 70 % : +20 Elo [+5 ; +36]
+// (629 parties en 30+0.3).
+int TIME_NEW_DEPTH_PCT = 70;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
@@ -217,7 +221,7 @@ double extension_factor(double best_move_changes, int stable_depths, int previou
 // Coups restants estimes au coup `fullmove` de la partie.
 double moves_to_go(int fullmove) {
     double progress = std::min(std::max(fullmove - 1, 0), MOVES_TO_GO_LATE_MOVE - 1) / double(MOVES_TO_GO_LATE_MOVE - 1);
-    return MOVES_TO_GO_OPENING + (MOVES_TO_GO_LATE - MOVES_TO_GO_OPENING) * progress;
+    return TIME_MTG_OPENING + double(TIME_MTG_LATE - TIME_MTG_OPENING) * progress;
 }
 
 // Un score de mat est stocke relativement au noeud ou il a ete trouve, pour
@@ -555,7 +559,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         if (now >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
-        if (soft_deadline < hard_deadline_ms_ && now >= target * NEW_DEPTH_SHARE) break;
+        if (soft_deadline < hard_deadline_ms_ && now >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
         if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
@@ -910,6 +914,9 @@ const std::vector<TuneParam>& tune_params() {
         {"IIR_MIN_DEPTH", &IIR_MIN_DEPTH, 0, 20},
         {"HIST_PRUNE_DEPTH", &HIST_PRUNE_DEPTH, 0, 12},
         {"HIST_PRUNE_MARGIN", &HIST_PRUNE_MARGIN, 0, 16384},
+        {"TIME_MTG_OPENING", &TIME_MTG_OPENING, 5, 100},
+        {"TIME_MTG_LATE", &TIME_MTG_LATE, 5, 100},
+        {"TIME_NEW_DEPTH_PCT", &TIME_NEW_DEPTH_PCT, 10, 100},
     };
     return params;
 }
