@@ -46,7 +46,8 @@
 #   --keep           ne pas supprimer la VM a la fin (pour deboguer)
 #   --detach         rendre la main une fois le match lance (le portable peut s'eteindre)
 #   --tool NOM       module lance a la place de tools.arena (ex. spsa : reglage
-#                    SPSA, tools/spsa.py) ; il recoit aussi --workers
+#                    SPSA, tools/spsa.py ; arena_queue : plusieurs matchs a la
+#                    suite, tools/arena_queue.py) ; il recoit aussi --workers
 #   --bucket gs://B/P  la VM y depose aussi son journal toutes les 10 min
 #                    (P/<nom de la VM>/arena-<heure>.log) : il survit a la
 #                    suppression de la VM si le portable dort. Demande
@@ -184,6 +185,9 @@ fi
 venv/bin/python -u -m tools.$TOOL --workers "\$WORKERS"$QUOTED_ARGS > ~/arena.log 2>&1 && status=0 || status=\$?
 upload_log
 echo \$status > ~/arena.exit
+# Detache, plus personne ne supprime la VM avant --max-run : elle s'eteint seule
+# (plus de vCPU factures ; une VM arretee reste a supprimer a la main).
+if [[ $DETACH -eq 1 ]]; then sudo shutdown -h +10; fi
 EOF
 
 echo "VM Spot $NAME : $MACHINE, zone $ZONE, projet $PROJECT, supprimee au plus tard apres $MAX_RUN"

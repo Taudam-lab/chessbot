@@ -58,19 +58,21 @@ class Param:
 
 
 #: Valeurs de depart = constantes actuelles de engine/src/search.cpp.
+#: Reglage 1 (10-12/12/2026) : elagages, null move, LMR, delta (valeurs
+#: retenues dans search.cpp). Reglage 2 (20/12/2026) : les constantes ajoutees
+#: depuis, jamais reglees.
 PARAMS = (
-    Param("RFP_MAX_DEPTH", 6, 1, 12, 1.0),
-    Param("RFP_MARGIN", 80, 10, 300, 10.0),
-    Param("FUTILITY_MAX_DEPTH", 3, 1, 8, 1.0),
-    Param("FUTILITY_BASE", 80, 0, 400, 15.0),
-    Param("FUTILITY_MARGIN", 100, 10, 400, 15.0),
-    Param("NULL_MOVE_MIN_DEPTH", 3, 1, 8, 1.0),
-    Param("NULL_MOVE_BASE_REDUCTION", 3, 1, 6, 1.0),
-    Param("NULL_MOVE_DEPTH_DIVISOR", 4, 2, 12, 1.0),
-    Param("LMR_MIN_MOVE", 3, 1, 12, 1.0),
-    Param("LMR_DEEP_MOVE", 6, 2, 30, 1.5),
-    Param("DELTA_MARGIN", 200, 0, 600, 25.0),
+    Param("SINGULAR_MIN_DEPTH", 8, 4, 14, 1.0),
+    Param("SINGULAR_MARGIN", 2, 0, 8, 1.0),
+    Param("SINGULAR_DOUBLE_MARGIN", 20, 0, 200, 8.0),
+    Param("CORRECTION_DIVISOR", 16, 4, 64, 3.0),
+    Param("ASPIRATION_DELTA", 25, 5, 150, 6.0),
+    Param("ASPIRATION_MIN_DEPTH", 5, 1, 10, 1.0),
+    Param("IIR_MIN_DEPTH", 4, 2, 10, 1.0),
+    Param("NULL_MOVE_EVAL_DIVISOR", 200, 50, 600, 30.0),
 )
+#: Options fixes des deux moteurs, comme en production.
+FIXED_OPTIONS = {"Hash": "256"}
 
 
 def schedule(k: int, total: int, r_end: float) -> tuple[list[float], list[float]]:
@@ -100,7 +102,7 @@ def play_pair(plus: dict[str, int], minus: dict[str, int], opening: tuple[str, .
     for plus_white in (True, False):
         bots = []
         for values in (plus, minus):
-            options = {"EvalFile": eval_path, **{k: str(v) for k, v in values.items()}}
+            options = {"EvalFile": eval_path, **FIXED_OPTIONS, **{k: str(v) for k, v in values.items()}}
             bots.append(UciEngineBot(name="spsa", label="spsa", path=str(ENGINE_DEV_PATH), options=options))
         white, black = (bots[0], bots[1]) if plus_white else (bots[1], bots[0])
         try:

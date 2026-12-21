@@ -39,8 +39,15 @@ Options :
 Le bilan donne le score, l'ecart Elo avec sa marge a 95 % et la probabilite
 que A soit plus fort que B (voir `tools/match_stats.py`).
 
-Pistes non traitees : mode a profondeur ou noeuds fixes, pour des resultats
-reproductibles d'un run a l'autre, et arret sequentiel (SPRT).
+- `--sprt 0,10` : test sequentiel (SPRT, alpha = beta = 0,05) entre H0 « A ne
+  gagne que 0 Elo » et H1 « A gagne 10 Elo » (Elo logistique). Le match s'arrete
+  des que le rapport de vraisemblance (LLR) sort de [-2,94 ; +2,94] ; `--games`
+  devient un plafond. Le LLR se calcule sur les paires de parties (meme
+  ouverture, couleurs inversees : modele pentanomial, comme Fishtest), ce qui
+  retire la part du hasard due a l'ouverture.
+
+Piste non traitee : mode a profondeur ou noeuds fixes, pour des resultats
+reproductibles d'un run a l'autre.
 
 Usage (depuis la racine du projet) :
     python -m tools.arena --bot-a random --bot-b normal --games 10
@@ -51,6 +58,7 @@ Usage (depuis la racine du projet) :
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -157,6 +165,9 @@ class _Score:
     draws: int = 0
     time_losses_a: int = 0
     time_losses_b: int = 0
+    #: Verdict du SPRT ("H1", "H0" ou "" s'il n'a pas conclu).
+    sprt_verdict: str = ""
+    sprt_llr: float = 0.0
 
     def record(self, winner: str | None, on_time: bool = False) -> None:
         if winner == "a":
@@ -336,7 +347,7 @@ def _play_spec_by_name(
                 close()
 
 
-def _record_and_print(spec: _GameSpec, result: GameResult, games: int, score: _Score) -> None:
+def _record_and_print(spec: _GameSpec, result: GameResult, games: int, score: _Score) -> str | None:
     if result.winner is None:
         winner = None
     elif (result.winner == chess.WHITE) == spec.a_plays_white:
@@ -356,6 +367,51 @@ def _record_and_print(spec: _GameSpec, result: GameResult, games: int, score: _S
         white_ms, black_ms = result.clocks
         line += f"  [pendules : Blancs {white_ms / 1000:.1f}s, Noirs {black_ms / 1000:.1f}s]"
     print(line, flush=True)
+    return winner
+
+
+#: Bornes du LLR pour alpha = beta = 0,05.
+SPRT_ALPHA = SPRT_BETA = 0.05
+
+
+def _logistic(elo: float) -> float:
+    return 1 / (1 + 10 ** (-elo / 400))
+
+
+class _Sprt:
+    """SPRT pentanomial : chaque paire (meme ouverture, couleurs inversees)
+    donne un score moyen de A parmi 0, 1/4, 1/2, 3/4, 1. Avec la moyenne mu et
+    la variance var de ces scores sur N paires, l'approximation normale donne
+    LLR = N (s1 - s0) (2 mu - s0 - s1) / (2 var), ou s0 et s1 sont les scores
+    attendus sous H0 et H1."""
+
+    def __init__(self, elo0: float, elo1: float) -> None:
+        self.s0, self.s1 = _logistic(elo0), _logistic(elo1)
+        self.lower = math.log(SPRT_BETA / (1 - SPRT_ALPHA))
+        self.upper = math.log((1 - SPRT_BETA) / SPRT_ALPHA)
+        self.pending: dict[int, float] = {}
+        self.counts = [0] * 5  # paires a 0, 1/4, 1/2, 3/4 et 1 point (sur 1) pour A
+
+    def add(self, index: int, score_a: float) -> None:
+        pair = index // 2
+        if pair in self.pending:
+            self.counts[round((self.pending.pop(pair) + score_a) * 2)] += 1
+        else:
+            self.pending[pair] = score_a
+
+    def llr(self) -> float:
+        n = sum(self.counts)
+        if n == 0:
+            return 0.0
+        mu = sum(k / 4 * c for k, c in enumerate(self.counts)) / n
+        var = sum((k / 4) ** 2 * c for k, c in enumerate(self.counts)) / n - mu * mu
+        if var <= 0:
+            return 0.0
+        return n * (self.s1 - self.s0) * (2 * mu - self.s0 - self.s1) / (2 * var)
+
+    def verdict(self) -> str:
+        llr = self.llr()
+        return "H1" if llr >= self.upper else "H0" if llr <= self.lower else ""
 
 
 def run_match_with_bots(
@@ -397,6 +453,7 @@ def run_match(
     start_moves: str | None = None,
     options_a: tuple[tuple[str, str], ...] = (),
     options_b: tuple[tuple[str, str], ...] = (),
+    sprt: tuple[float, float] | None = None,
 ) -> _Score:
     bot_a = _resolve_bot(name_a, eval_a, book_a, book_select_a, options_a)
     bot_b = _resolve_bot(name_b, eval_b, book_b, book_select_b, options_b)
@@ -414,7 +471,7 @@ def run_match(
                     "(il attend une pendule)."
                 )
 
-    if workers <= 1:
+    if workers <= 1 and sprt is None:
         return run_match_with_bots(
             bot_a, bot_b, games, max_plies, time_control, openings, opening_prefix, start_moves
         )
@@ -428,9 +485,30 @@ def run_match(
             )
             for spec in _game_specs(games, openings, opening_prefix, start_moves)
         ]
+        test = _Sprt(*sprt) if sprt else None
+        reported = 0
         for future in as_completed(futures):
             spec, result = future.result()
-            _record_and_print(spec, result, games, score)
+            winner = _record_and_print(spec, result, games, score)
+            if test is None:
+                continue
+            test.add(spec.index, {"a": 1.0, "b": 0.0, None: 0.5}[winner])
+            score.sprt_llr = test.llr()
+            pairs = sum(test.counts)
+            score.sprt_verdict = test.verdict()
+            if score.sprt_verdict or pairs >= reported + 25:
+                reported = pairs
+                print(
+                    f"SPRT : {pairs} paires {test.counts}, LLR {score.sprt_llr:+.2f} "
+                    f"[{test.lower:+.2f} ; {test.upper:+.2f}]",
+                    flush=True,
+                )
+            if score.sprt_verdict:
+                # Les parties en cours se terminent (le pool les attend), sans
+                # compter : le test a conclu.
+                for pending in futures:
+                    pending.cancel()
+                break
     return score
 
 
@@ -473,6 +551,13 @@ def main() -> None:
         help='Faire partir toutes les parties de ces coups (ex. "d4 d5"), couleurs inversees une partie sur deux',
     )
     parser.add_argument("--workers", type=int, default=1, help="Parties jouees en parallele (defaut : %(default)s)")
+    parser.add_argument(
+        "--sprt",
+        type=lambda text: tuple(float(x) for x in text.split(",")),
+        default=None,
+        metavar="ELO0,ELO1",
+        help="Arret sequentiel entre H0 (ELO0) et H1 (ELO1), ex. 0,10 ; --games devient un plafond",
+    )
     parser.add_argument("--eval-a", default=None, help="Evaluation reglee pour A (data/tuned_<mode>.json)")
     parser.add_argument("--eval-b", default=None, help="Evaluation reglee pour B")
     parser.add_argument("--book-a", default=None, help="Livre Polyglot joue par A, comme lichess-bot")
@@ -522,7 +607,7 @@ def main() -> None:
     score = run_match(
         args.bot_a, args.bot_b, args.games, args.max_plies, args.tc, args.openings, workers,
         args.eval_a, args.eval_b, args.book_a, args.book_b, args.book_select_a, args.book_select_b,
-        args.opening_prefix, args.start_moves, options_a, options_b,
+        args.opening_prefix, args.start_moves, options_a, options_b, args.sprt,
     )
 
     total = score.wins_a + score.wins_b + score.draws
@@ -543,6 +628,14 @@ def main() -> None:
         # seulement "tres grand", aucun chiffre n'a de sens.
         print("Ecart Elo (A - B) : non estimable, un bot a remporte toutes les parties")
     print(f"Probabilite que A soit plus fort : {stats.los:.1%}")
+    if args.sprt:
+        elo0, elo1 = args.sprt
+        verdict = {
+            "H1": f"H1 acceptee (A gagne au moins ~{elo1:g} Elo)",
+            "H0": f"H0 acceptee (A ne gagne pas {elo1:g} Elo)",
+            "": "pas de conclusion avant le plafond de parties",
+        }[score.sprt_verdict]
+        print(f"SPRT [{elo0:g} ; {elo1:g}] : LLR {score.sprt_llr:+.2f}, {verdict}")
 
 
 if __name__ == "__main__":
