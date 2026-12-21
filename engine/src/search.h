@@ -115,7 +115,7 @@ private:
     // nettement meilleur que les autres (extensions singulieres).
     int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE);
     int quiescence(int alpha, int beta, int ply);
-    void search_root(int depth, Move previous_best, Move& best_move, int& best_score);
+    void search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
     int capture_score(Move m) const;
     bool is_draw() const;

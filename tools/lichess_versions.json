@@ -90,5 +90,9 @@
   {
     "version": "v17-nullmove-table",
     "since": "2026-12-20T19:22:44.451597+00:00"
+  },
+  {
+    "version": "v18-aspiration-iir",
+    "since": "2026-12-21T12:39:28.307740+00:00"
   }
 ]
