@@ -34,6 +34,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v18-aspiration-iir` | 21/12/2026 (image `v33`, tag 12:39 UTC) | Fenêtres d'aspiration à la racine (±25 centipions dès la profondeur 5, élargies à chaque échec) et IIR (un demi-coup de moins sans coup de la table, dès la profondeur 4), par-dessus la `v17-nullmove-table`. Chacune seule contre la `v31` : +31 [+12 ; +51] et +38 [+17 ; +60] (SPRT) ; les quatre changements des `v17` et `v18` ensemble : +74 [+60 ; +88] contre la `v31` (1 000 parties en 10+0.1). Contre la `v32` directement : +30 [+14 ; +46] (686 parties, match arrêté) | – | – |
 | `v19-vitesse-pgo` | 21/12/2026 (image `v34`, tag 19:47 UTC) | Même jeu que la `v18-aspiration-iir`, +16,0 % de n/s sur une t2d comme celle du bot (3,72 M contre 3,21 M, Hash 256) : table de hachage sur grandes pages (le moteur n'en avait aucune) avec prefetch, compilation LTO et guidée par profil (PGO). Pas de match d'arène (recherche identique, mêmes nœuds à profondeur fixe) | – | – |
 | `v20-temps-70` | 21/12/2026 (image `v35`, tag 21:00 UTC) | Gestion du temps : une nouvelle profondeur est lancée jusqu'à 70 % du budget au lieu de 50 % (sur Lichess, une recherche ne prenait en médiane que 49 % de sa limite souple) ; moteur de la `v19-vitesse-pgo`, recherche identique à profondeur fixe. +20 [+5 ; +36] Elo contre la `v33` en 30+0.3, sans ponder (629 parties, SPRT) ; budget ×1,5 aussi gagnant (+15 [+3 ; +27]) mais non déployé. Pas de match avec ponder ni à cadence longue | – | – |
+| `v21-spsa-2` | 21/12/2026 (image `v36`, tag 21:36 UTC) | Second réglage SPSA de 8 constantes de recherche, par-dessus la `v20-temps-70` : extensions singulières dès la profondeur 6 (marge 1, doubles 19), correction /19, aspiration ±26, IIR dès la profondeur 3, null move /185. +21 [+7 ; +35] Elo en arène contre la `v33` en 10+0.1 (930 parties, SPRT [0 ; 5] non conclu, match arrêté) ; pas de match direct contre la `v35` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -82,6 +83,7 @@ ci-dessous a disparu le 23/11/2026.
 | 21/12 | `v33` (commit `e34a982`) | Version `v18-aspiration-iir` : fenêtres d'aspiration et IIR ; même réseau que la `v32`. Retour arrière : image `v32` |
 | 21/12 | `v34` (commit `3bc46aa`) | Version `v19-vitesse-pgo` : grandes pages + prefetch de la table, LTO + PGO dans le Dockerfile ; recherche identique à la `v33`. Retour arrière : image `v33` |
 | 21/12 | `v35` (commit `dacb345`) | Version `v20-temps-70` : nouvelle profondeur jusqu'à 70 % du budget. Retour arrière : image `v34` |
+| 21/12 | `v36` (commit `153f1a9`) | Version `v21-spsa-2` : constantes du second réglage SPSA, sinon identique à la `v35`. Retour arrière : image `v35` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 

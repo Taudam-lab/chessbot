@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 21/12/2026 | [Second réglage SPSA](2026-12-21-spsa-singulieres-aspiration-iir.md) | Décision + résultat | Retenue | Déployé (image v36) : 8 constantes (singulières, correction, aspiration, IIR, null move) réglées par SPSA, 5 000 paires : +21 [+7 ; +35] contre la v33 en 10+0.1 (930 parties, match arrêté) |
 | 21/12/2026 | [Gestion du temps : nouvelle profondeur](2026-12-21-gestion-temps-nouvelle-profondeur.md) | Décision + résultat | Retenue | Déployé (image v35) ; contre la v33 en 30+0.3 : nouvelle profondeur jusqu'à 70 % du budget +20 [+5 ; +36] (629 parties), budget ×1,5 +15 [+3 ; +27] (953 parties), SPRT acceptés ; confirmation en 120+2 arrêtée à la demande de l'utilisateur |
 | 21/12/2026 | [Vitesse : grandes pages, LTO, PGO](2026-12-21-vitesse-compilation-table.md) | Décision + résultat | Retenue | Déployé (image v34) : grandes pages + prefetch de la table + LTO + PGO, recherche identique : +16,0 % de n/s sur une t2d comme le bot (3,72 M contre 3,21 M) ; gain en jeu attendu d'environ +10 Elo, non mesuré |
 | 21/12/2026 | [Extensions en finale, prises](2026-12-21-extensions-finale-prises.md) | Résultat | Écartée (5 essais) | L'explosion de nœuds en finale vient de l'extension d'échec plus la singulière ; contre la prod : historique des prises −23 [−42 ; −3], razoring −29 [−51 ; −8] ; ProbCut ≈ +3 et plafond d'extensions ≈ −5, arrêtés sans verdict ; extension d'échec limitée −9 (v31) |
