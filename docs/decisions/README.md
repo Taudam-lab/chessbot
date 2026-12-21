@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 21/12/2026 | [Vitesse : grandes pages, LTO, PGO](2026-12-21-vitesse-compilation-table.md) | Décision + résultat | Retenue | Déployé (image v34) : grandes pages + prefetch de la table + LTO + PGO, recherche identique : +16,0 % de n/s sur une t2d comme le bot (3,72 M contre 3,21 M) ; gain en jeu attendu d'environ +10 Elo, non mesuré |
 | 21/12/2026 | [Extensions en finale, prises](2026-12-21-extensions-finale-prises.md) | Résultat | Écartée (5 essais) | L'explosion de nœuds en finale vient de l'extension d'échec plus la singulière ; contre la prod : historique des prises −23 [−42 ; −3], razoring −29 [−51 ; −8] ; ProbCut ≈ +3 et plafond d'extensions ≈ −5, arrêtés sans verdict ; extension d'échec limitée −9 (v31) |
 | 20/12/2026 | [Aspiration, IIR, historique](2026-12-20-aspiration-iir-historique.md) | Décision + résultat | Retenue (2 sur 4) | Déployé (image v33), +30 [+14 ; +46] contre la v32 ; SPRT contre la v31 : aspiration +31 [+12 ; +51], IIR +38 [+17 ; +60] retenues ; élagage par l'historique −27 [−49 ; −5] et LMR selon l'historique −7 [−20 ; +6] écartés |
 | 20/12/2026 | [Null move selon l'avance, coup de la table](2026-12-20-null-move-avance-coup-table.md) | Décision + résultat | Retenue | Déployé (image v32) : null move réduit selon l'avance sur beta (+20 [+6 ; +34]) et coup de la table gardé sur un échec bas (+21 [+6 ; +36]) ; ensemble +33 [+20 ; +47] sur 1 000 parties contre la v31 |

@@ -94,5 +94,9 @@
   {
     "version": "v18-aspiration-iir",
     "since": "2026-12-21T12:39:28.307740+00:00"
+  },
+  {
+    "version": "v19-vitesse-pgo",
+    "since": "2026-12-21T19:47:47.948034+00:00"
   }
 ]
