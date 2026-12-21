@@ -59,8 +59,9 @@ depuis θ à 1 200 paires (VM `spsa-20261221-131343`, t2d-standard-16, 16 paires
 
 Déployé à la demande de l'utilisateur le 21/12/2026 à 12:39 UTC (image `v33`, commit `e34a982` = fusion de
 `recherche-v32` dans `nnue`, tag `v18-aspiration-iir`), pendant le match direct contre la v32 (`88c4353` contre
-`157414a`, 1 000 parties, VM `arena-20261221-132537`, journaux dans `gs://taudambot-chess-nnue/v33/`) : +48 [+7 ; +90]
-après 73 parties. Retour arrière : image `v32`.
+`157414a`, 1 000 parties, VM `arena-20261221-132537`, journaux dans `gs://taudambot-chess-nnue/v33/`), arrêté à la demande
+de l'utilisateur après 686 parties : **159 / 100 / 427, +30 Elo [+14 ; +46]** contre la v32, aucune défaite au
+temps (journal final : `chessbot-v32/data/arena-20261221-132537-final.log`). Retour arrière : image `v32`.
 
 ## Liens
 
