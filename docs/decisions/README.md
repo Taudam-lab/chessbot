@@ -5,6 +5,8 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 22/12/2026 | [Parades en quiescence](2026-12-22-parades-quiescence.md) | Résultat | Non concluante | Un camp en échec en quiescence cherche ses parades : −9 Elo [−30 ; +11] contre la v38 sur 447 parties en 10+0.1, match arrêté sans verdict, option désactivée |
+| 22/12/2026 | [LMR à la racine](2026-12-22-lmr-racine.md) | Résultat | En test | Coups calmes tardifs réduits aussi à la racine : +16 Elo [+4 ; +28] contre la v38 sur 1 105 parties en 10+0.1, SPRT accepté ; ni fusionné ni déployé |
 | 22/12/2026 | [Tri des prises perdantes](2026-12-22-tri-prises-perdantes.md) | Décision + résultat | Non concluante | Déployé (image v38) avant la fin du match : prises perdantes après les coups calmes ; contre la v36, +22 [+4 ; +41] à 499 parties puis +8 [−4 ; +19] à 1 261, match arrêté sans verdict |
 | 21/12/2026 | [Mémoire entre les coups](2026-12-21-memoire-entre-coups.md) | Décision + résultat | Retenue | Déployé (image v37) : table de transposition gardée pendant la partie, historique divisé par 2, temps corrigé : +50 Elo [+24 ; +76] contre la v36 sur 260 parties en 10+0.1, SPRT accepté |
 | 21/12/2026 | [Second réglage SPSA](2026-12-21-spsa-singulieres-aspiration-iir.md) | Décision + résultat | Retenue | Déployé (image v36) : 8 constantes (singulières, correction, aspiration, IIR, null move) réglées par SPSA, 5 000 paires : +21 [+7 ; +35] contre la v33 en 10+0.1 (930 parties, match arrêté) |

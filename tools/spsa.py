@@ -60,19 +60,19 @@ class Param:
 #: Valeurs de depart = constantes actuelles de engine/src/search.cpp.
 #: Reglage 1 (10-12/12/2026) : elagages, null move, LMR, delta (valeurs
 #: retenues dans search.cpp). Reglage 2 (20/12/2026) : les constantes ajoutees
-#: depuis, jamais reglees.
+#: depuis. Reglage 3 (22/12/2026) : la LMR logarithmique, en centiemes de demi-coup.
 PARAMS = (
-    Param("SINGULAR_MIN_DEPTH", 8, 4, 14, 1.0),
-    Param("SINGULAR_MARGIN", 2, 0, 8, 1.0),
-    Param("SINGULAR_DOUBLE_MARGIN", 20, 0, 200, 8.0),
-    Param("CORRECTION_DIVISOR", 16, 4, 64, 3.0),
-    Param("ASPIRATION_DELTA", 25, 5, 150, 6.0),
-    Param("ASPIRATION_MIN_DEPTH", 5, 1, 10, 1.0),
-    Param("IIR_MIN_DEPTH", 4, 2, 10, 1.0),
-    Param("NULL_MOVE_EVAL_DIVISOR", 200, 50, 600, 30.0),
+    Param("LMR_LOG_MIN_MOVE", 3, 1, 8, 0.7),
+    Param("LMR_LOG_BASE", 50, -200, 300, 20.0),
+    Param("LMR_LOG_DIVISOR", 225, 100, 600, 20.0),
+    Param("LMR_LOG_PV", 100, 0, 300, 25.0),
+    Param("LMR_LOG_KILLER", 100, 0, 300, 25.0),
+    Param("LMR_LOG_HIST", 200, 0, 800, 40.0),
+    Param("LMR_LOG_NOT_IMPROVING", 50, 0, 300, 20.0),
+    Param("LMR_LOG_CUT", 100, 0, 400, 25.0),
 )
 #: Options fixes des deux moteurs, comme en production.
-FIXED_OPTIONS = {"Hash": "256"}
+FIXED_OPTIONS = {"Hash": "256", "LMR_LOG": "1"}
 
 
 def schedule(k: int, total: int, r_end: float) -> tuple[list[float], list[float]]:
