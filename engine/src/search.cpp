@@ -68,6 +68,12 @@ int FUTILITY_MARGIN = 99;
 int SEE_MAX_DEPTH = 4;
 int SEE_MARGIN = 100;
 int QS_SEE = 1;
+// SEE_ORDER = 1 : dans la recherche principale, une prise dont l'echange perd
+// plus de SEE_ORDER_MARGIN passe apres les coups calmes au lieu d'etre essayee
+// avant les killers (0 : desactive, toutes les prises d'abord).
+// Contre la v36 : +22 Elo [+4 ; +41] apres 499 parties, match en cours.
+int SEE_ORDER = 1;
+int SEE_ORDER_MARGIN = 50;
 // Historique de continuation : nombre de coups precedents pris en compte
 // (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Desactive :
 // -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups.
@@ -123,6 +129,7 @@ int HIST_PRUNE_MARGIN = 2000;
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
 constexpr int PROMOTION_SCORE = 90000;
+constexpr int LOSING_CAPTURE_SCORE = -100000;  // sous tout historique
 constexpr int KILLER_SCORES[2] = {80000, 79000};
 // Historique des coups calmes, borne par HISTORY_MAX (sous les killers) :
 // la mise a jour « gravity » freine d'autant plus que la valeur s'approche de
@@ -291,10 +298,15 @@ void sort_moves(MoveList& list, const int* scores) {
 // premier genere, soit l'ordre exact de `sort_moves`. La plupart des noeuds
 // coupent des les premiers coups : trier toute la liste y serait du temps perdu
 // (+10 % de n/s). Le score du coup choisi est ecrase pour ne plus le reprendre.
-Move pick_move(const MoveList& list, int* scores) {
+int best_index(const MoveList& list, const int* scores) {
     int best = 0;
     for (int i = 1; i < list.size; ++i)
         if (scores[i] > scores[best]) best = i;
+    return best;
+}
+
+Move pick_move(const MoveList& list, int* scores) {
+    const int best = best_index(list, scores);
     scores[best] = std::numeric_limits<int>::min();
     return list.moves[best];
 }
@@ -747,6 +759,16 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     Move quiets_tried[MAX_QUIETS_TRACKED];
     int quiet_count = 0;
     for (int i = 0; i < moves.size; ++i) {
+        // L'echange n'est calcule que pour une prise sur le point d'etre essayee :
+        // un noeud qui coupe avant ne paie rien. Perdante, elle est reclassee.
+        while (SEE_ORDER) {
+            const int next = best_index(moves, scores);
+            const Move c = moves.moves[next];
+            if (!is_capture(c) || scores[next] < 0 || scores[next] == TT_MOVE_SCORE ||
+                see_ge(pos_, c, -SEE_ORDER_MARGIN))
+                break;
+            scores[next] = LOSING_CAPTURE_SCORE + capture_score(c);
+        }
         Move m = pick_move(moves, scores);
         if (m == excluded) continue;
         const bool capture = is_capture(m);
@@ -948,6 +970,8 @@ const std::vector<TuneParam>& tune_params() {
         {"SEE_MAX_DEPTH", &SEE_MAX_DEPTH, 0, 12},
         {"SEE_MARGIN", &SEE_MARGIN, 0, 400},
         {"QS_SEE", &QS_SEE, 0, 1},
+        {"SEE_ORDER", &SEE_ORDER, 0, 1},
+        {"SEE_ORDER_MARGIN", &SEE_ORDER_MARGIN, 0, 400},
         {"CONT_HIST_PLIES", &CONT_HIST_PLIES, 0, 2},
         {"CORRECTION_HIST", &CORRECTION_HIST, 0, 1},
         {"CORRECTION_DIVISOR", &CORRECTION_DIVISOR, 4, 128},
