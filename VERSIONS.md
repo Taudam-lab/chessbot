@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **21/12/2026**.
+État au **22/12/2026**.
 
 ## Résumé
 
@@ -35,6 +35,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v19-vitesse-pgo` | 21/12/2026 (image `v34`, tag 19:47 UTC) | Même jeu que la `v18-aspiration-iir`, +16,0 % de n/s sur une t2d comme celle du bot (3,72 M contre 3,21 M, Hash 256) : table de hachage sur grandes pages (le moteur n'en avait aucune) avec prefetch, compilation LTO et guidée par profil (PGO). Pas de match d'arène (recherche identique, mêmes nœuds à profondeur fixe) | – | – |
 | `v20-temps-70` | 21/12/2026 (image `v35`, tag 21:00 UTC) | Gestion du temps : une nouvelle profondeur est lancée jusqu'à 70 % du budget au lieu de 50 % (sur Lichess, une recherche ne prenait en médiane que 49 % de sa limite souple) ; moteur de la `v19-vitesse-pgo`, recherche identique à profondeur fixe. +20 [+5 ; +36] Elo contre la `v33` en 30+0.3, sans ponder (629 parties, SPRT) ; budget ×1,5 aussi gagnant (+15 [+3 ; +27]) mais non déployé. Pas de match avec ponder ni à cadence longue | – | – |
 | `v21-spsa-2` | 21/12/2026 (image `v36`, tag 21:36 UTC) | Second réglage SPSA de 8 constantes de recherche, par-dessus la `v20-temps-70` : extensions singulières dès la profondeur 6 (marge 1, doubles 19), correction /19, aspiration ±26, IIR dès la profondeur 3, null move /185. +21 [+7 ; +35] Elo en arène contre la `v33` en 10+0.1 (930 parties, SPRT [0 ; 5] non conclu, match arrêté) ; pas de match direct contre la `v35` | – | – |
+| `v22-memoire` | 22/12/2026 (image `v37`, en ligne 09:52 UTC) | Mémoire entre les coups d'une partie, par-dessus la `v21-spsa-2` : table de transposition gardée (deux cases par position, la moins utile remplacée), historique des coups calmes divisé par 2 au lieu d'être effacé, profondeurs déjà connues non comptées comme stables. +50 [+24 ; +76] Elo en arène contre la `v36` en 10+0.1, sans ponder (260 parties, SPRT accepté) ; gain sans doute surestimé (arrêt précoce) et plus petit avec ponder, non mesuré | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -84,6 +85,7 @@ ci-dessous a disparu le 23/11/2026.
 | 21/12 | `v34` (commit `3bc46aa`) | Version `v19-vitesse-pgo` : grandes pages + prefetch de la table, LTO + PGO dans le Dockerfile ; recherche identique à la `v33`. Retour arrière : image `v33` |
 | 21/12 | `v35` (commit `dacb345`) | Version `v20-temps-70` : nouvelle profondeur jusqu'à 70 % du budget. Retour arrière : image `v34` |
 | 21/12 | `v36` (commit `153f1a9`) | Version `v21-spsa-2` : constantes du second réglage SPSA, sinon identique à la `v35`. Retour arrière : image `v35` |
+| 22/12 | `v37` (commit `e314704`) | Version `v22-memoire` : table et historique gardés d'un coup à l'autre, sinon identique à la `v36`. Retour arrière : image `v36` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 
