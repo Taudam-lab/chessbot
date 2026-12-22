@@ -5,7 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
-| 22/12/2026 | [Tri des prises perdantes](2026-12-22-tri-prises-perdantes.md) | Décision + résultat | En test | Déployé (image v38) avant la fin du match : prises perdantes après les coups calmes ; contre la v36, +22 [+4 ; +41] à 499 parties puis +7 [−9 ; +24] à 665, SPRT non conclu |
+| 22/12/2026 | [Tri des prises perdantes](2026-12-22-tri-prises-perdantes.md) | Décision + résultat | Non concluante | Déployé (image v38) avant la fin du match : prises perdantes après les coups calmes ; contre la v36, +22 [+4 ; +41] à 499 parties puis +8 [−4 ; +19] à 1 261, match arrêté sans verdict |
 | 21/12/2026 | [Mémoire entre les coups](2026-12-21-memoire-entre-coups.md) | Décision + résultat | Retenue | Déployé (image v37) : table de transposition gardée pendant la partie, historique divisé par 2, temps corrigé : +50 Elo [+24 ; +76] contre la v36 sur 260 parties en 10+0.1, SPRT accepté |
 | 21/12/2026 | [Second réglage SPSA](2026-12-21-spsa-singulieres-aspiration-iir.md) | Décision + résultat | Retenue | Déployé (image v36) : 8 constantes (singulières, correction, aspiration, IIR, null move) réglées par SPSA, 5 000 paires : +21 [+7 ; +35] contre la v33 en 10+0.1 (930 parties, match arrêté) |
 | 21/12/2026 | [Dispersion de l'éval](2026-12-21-incertitude-eval.md) | Résultat | Non concluante | σ (erreur absolue habituelle de l'éval) prédit les coupures fausses de la reverse futility : 12 fois plus dans le tiers haut que dans le bas ; marge × σ : −24 % de coupures fausses à coupures égales ; mais −8 Elo [−25 ; +9] contre la v35 sur 471 parties, match arrêté avant verdict |

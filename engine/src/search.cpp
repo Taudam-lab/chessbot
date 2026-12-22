@@ -71,7 +71,7 @@ int QS_SEE = 1;
 // SEE_ORDER = 1 : dans la recherche principale, une prise dont l'echange perd
 // plus de SEE_ORDER_MARGIN passe apres les coups calmes au lieu d'etre essayee
 // avant les killers (0 : desactive, toutes les prises d'abord).
-// Contre la v36 : +22 Elo [+4 ; +41] apres 499 parties, match en cours.
+// Contre la v36 : +8 Elo [-4 ; +19] (1261 parties, match arrete sans verdict).
 int SEE_ORDER = 1;
 int SEE_ORDER_MARGIN = 50;
 // Historique de continuation : nombre de coups precedents pris en compte
