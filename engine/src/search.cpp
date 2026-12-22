@@ -90,6 +90,21 @@ int LMR_DEEP_MOVE = 9;
 // (0 : desactive). A 8192 : -7 Elo [-20 ; +6], ecarte.
 int LMR_HIST_DIVISOR = 0;
 constexpr int LMR_MAX_REDUCTION = 4;
+// Memoire entre deux coups d'une meme partie. TT_PERSIST = 1 : la table de
+// transposition reste valable d'une recherche a l'autre, et une position peut
+// occuper deux cases voisines, la moins utile des deux etant remplacee.
+// HISTORY_KEEP_PCT : part de l'historique des coups calmes gardee (0 : efface).
+// Ensemble, avec TT_KNOWN_MARGIN : +50 Elo [+24 ; +76] contre la v36 (260
+// parties en 10+0.1, SPRT). A 0 tous les deux, recherche de la v36.
+int TT_PERSIST = 1;
+int HISTORY_KEEP_PCT = 50;
+// Avec TT_PERSIST, les premieres profondeurs sortent de la table et redonnent
+// le coup deja prevu : ce n'est pas un signe que la position est simple. Une
+// profondeur ne compte comme stable qu'a partir de celle du coup precedent
+// moins TT_KNOWN_MARGIN.
+int TT_KNOWN_MARGIN = 5;
+// Une recherche plus ancienne d'une generation vaut TT_AGE_PENALTY demi-coups de moins.
+constexpr int TT_AGE_PENALTY = 4;
 // Fenetres d'aspiration : a partir de ASPIRATION_MIN_DEPTH, la racine est
 // cherchee dans [score precedent - delta ; + delta], fenetre doublee a chaque
 // echec (delta 0 : desactive, fenetre infinie). Seules : +31 Elo [+12 ; +51].
@@ -327,9 +342,15 @@ Searcher::Searcher(int tt_megabytes) {
     rng_state_ = std::uint64_t(now_ticks()) | 1;
     continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
     correction_.resize(std::size_t(CORRECTION_TABLES) * 2 * CORRECTION_SIZE);
+    std::memset(history_, 0, sizeof(history_));
 }
 
-void Searcher::new_game() { std::fill(correction_.begin(), correction_.end(), std::int16_t(0)); }
+void Searcher::new_game() {
+    std::fill(correction_.begin(), correction_.end(), std::int16_t(0));
+    std::memset(history_, 0, sizeof(history_));
+    oldest_generation_ = generation_ + 1;
+    previous_depth_ = 0;
+}
 
 std::uint64_t Searcher::next_random() {
     rng_state_ ^= rng_state_ >> 12;
@@ -366,8 +387,26 @@ void Searcher::check_time() {
 }
 
 Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
-    TTEntry& entry = tt_[key & tt_mask_];
-    return entry.key == key && entry.generation == generation_ ? &entry : nullptr;
+    TTEntry* entry = &tt_[key & tt_mask_];
+    if (entry->key == key && entry->generation >= oldest_generation_) return entry;
+    if (!TT_PERSIST) return nullptr;
+    entry = &tt_[(key & tt_mask_) ^ 1];
+    return entry->key == key && entry->generation >= oldest_generation_ ? entry : nullptr;
+}
+
+void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move) {
+    TTEntry* slot = &tt_[key & tt_mask_];
+    if (TT_PERSIST && slot->key != key) {
+        // Deux cases possibles : celle de cette position, sinon la moins utile.
+        // Le nouveau resultat est toujours garde, l'entree la plus profonde aussi.
+        TTEntry* other = &tt_[(key & tt_mask_) ^ 1];
+        const auto worth = [this](const TTEntry& e) {
+            if (e.generation < oldest_generation_) return -1000000;
+            return e.depth - TT_AGE_PENALTY * int(std::min(generation_ - e.generation, 1000u));
+        };
+        if (other->key == key || worth(*other) < worth(*slot)) slot = other;
+    }
+    *slot = TTEntry{key, generation_, score, std::int16_t(depth), flag, move};
 }
 
 bool Searcher::is_draw() const {
@@ -468,11 +507,12 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     ponder_search_ = pondering_;
     ponderhit_ms_ = -1;
     ponder_stop_ = false;
-    ++generation_;  // toute la table redevient vide (0 : entree jamais ecrite)
+    ++generation_;  // 0 : entree jamais ecrite
+    if (!TT_PERSIST) oldest_generation_ = generation_;  // toute la table redevient vide
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
         for (auto& by_to : by_from)
-            for (int& value : by_to) value = 0;
+            for (int& value : by_to) value = value * HISTORY_KEEP_PCT / 100;
     if (CONT_HIST_PLIES) std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
 
     SearchResult result;
@@ -494,6 +534,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     Move pv_move = NO_MOVE, ponder_move = NO_MOVE;
     double best_move_changes = 0;
     int stable_depths = 0;  // profondeurs consecutives sans changement du meilleur coup
+    const int known_depth = TT_PERSIST ? previous_depth_ - TT_KNOWN_MARGIN : 0;
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
         double iteration_started = elapsed_ms();
         root_depth_ = depth;
@@ -549,7 +590,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
 
         if (depth > 1) {
             best_move_changes = best_move_changes / 2 + (move != previous_move ? 1 : 0);
-            stable_depths = move == previous_move ? stable_depths + 1 : 0;
+            stable_depths = move != previous_move ? 0 : depth > known_depth ? stable_depths + 1 : stable_depths;
             result.extension = extension_factor(best_move_changes, stable_depths, previous_score, score);
         }
         if (limits.soft_nodes && nodes_ >= limits.soft_nodes) break;
@@ -575,6 +616,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     // sure (et apres l'interruption, pos_ n'est plus la racine).
     result.ponder = result.best == pv_move ? ponder_move : NO_MOVE;
     result.nodes = nodes_;
+    previous_depth_ = result.depth;
     result.elapsed_ms = elapsed_ms();
     if (ponder_search_) result.pondered_ms = ponderhit_ms_ >= 0 ? ponderhit_ms_ : result.elapsed_ms;
     return result;
@@ -642,7 +684,9 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         tt_lower = entry->flag != UPPER;
         tt_upper = entry->flag != LOWER;
         // Le score de la table vaut pour tous les coups, pas sans `excluded`.
-        if (entry->depth >= depth && excluded == NO_MOVE) {
+        // Un noeud PV ne se contente pas d'un score d'un coup precedent : les
+        // repetitions possibles ont change depuis.
+        if (entry->depth >= depth && excluded == NO_MOVE && !(pv && entry->generation != generation_)) {
             int score = from_tt_score(entry->score, ply);
             if (entry->flag == EXACT) return score;
             if (entry->flag == LOWER && score > alpha) alpha = score;
@@ -820,8 +864,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         update_correction(best_score - static_eval, depth);
 
     if (TT_KEEP_MOVE && flag == UPPER && tt_move != NO_MOVE) best_move = tt_move;
-    TTEntry& slot = tt_[key & tt_mask_];
-    slot = TTEntry{key, generation_, to_tt_score(best_score, ply), std::int16_t(depth), flag, best_move};
+    store(key, to_tt_score(best_score, ply), depth, flag, best_move);
     return best_score;
 }
 
@@ -893,6 +936,9 @@ const std::vector<TuneParam>& tune_params() {
         {"NULL_MOVE_DEPTH_DIVISOR", &NULL_MOVE_DEPTH_DIVISOR, 2, 12},
         {"NULL_MOVE_EVAL_DIVISOR", &NULL_MOVE_EVAL_DIVISOR, 0, 1000},
         {"TT_EVAL", &TT_EVAL, 0, 1},
+        {"TT_PERSIST", &TT_PERSIST, 0, 1},
+        {"TT_KNOWN_MARGIN", &TT_KNOWN_MARGIN, 0, 64},
+        {"HISTORY_KEEP_PCT", &HISTORY_KEEP_PCT, 0, 100},
         {"TT_KEEP_MOVE", &TT_KEEP_MOVE, 0, 1},
         {"RFP_MAX_DEPTH", &RFP_MAX_DEPTH, 1, 12},
         {"RFP_MARGIN", &RFP_MARGIN, 10, 300},

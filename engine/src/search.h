@@ -94,14 +94,14 @@ public:
     void set_seed(std::uint64_t seed) { rng_state_ = seed ? seed : 1; }
 
     // Nouvelle partie : oublie ce qui est garde d'un coup a l'autre
-    // (historique de correction).
+    // (historiques, table de transposition).
     void new_game();
 
 private:
     struct TTEntry {
         std::uint64_t key;
-        // Recherche qui a ecrit l'entree : une entree d'une autre recherche compte
-        // comme vide. Meme jeu qu'en vidant la table, sans le cout du vidage.
+        // Recherche qui a ecrit l'entree. Une entree plus ancienne que
+        // oldest_generation_ compte comme vide : la table se vide sans cout.
         std::uint32_t generation;
         std::int32_t score;
         std::int16_t depth;
@@ -137,6 +137,7 @@ private:
     std::uint64_t next_random();
 
     TTEntry* probe(std::uint64_t key);
+    void store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move);
     // Charge en cache l'entree de la position courante : appele juste apres un
     // coup, le chargement se fait pendant les tests de legalite et d'echec,
     // avant le sondage du noeud fils.
@@ -156,6 +157,8 @@ private:
     std::unique_ptr<TTEntry[], FreeDeleter> tt_;
     std::uint64_t tt_mask_ = 0;
     std::uint32_t generation_ = 0;
+    std::uint32_t oldest_generation_ = 1;
+    int previous_depth_ = 0;  // profondeur atteinte au coup precedent (0 : debut de partie)
     Move killers_[2 * MAX_PLY + 8][2];
     int history_[2][64][64];
     // Historique de continuation : valeur d'un coup calme (piece, arrivee)
