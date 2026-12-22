@@ -37,6 +37,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v21-spsa-2` | 21/12/2026 (image `v36`, tag 21:36 UTC) | Second réglage SPSA de 8 constantes de recherche, par-dessus la `v20-temps-70` : extensions singulières dès la profondeur 6 (marge 1, doubles 19), correction /19, aspiration ±26, IIR dès la profondeur 3, null move /185. +21 [+7 ; +35] Elo en arène contre la `v33` en 10+0.1 (930 parties, SPRT [0 ; 5] non conclu, match arrêté) ; pas de match direct contre la `v35` | – | – |
 | `v22-memoire` | 22/12/2026 (image `v37`, en ligne 09:52 UTC) | Mémoire entre les coups d'une partie, par-dessus la `v21-spsa-2` : table de transposition gardée (deux cases par position, la moins utile remplacée), historique des coups calmes divisé par 2 au lieu d'être effacé, profondeurs déjà connues non comptées comme stables. +50 [+24 ; +76] Elo en arène contre la `v36` en 10+0.1, sans ponder (260 parties, SPRT accepté) ; gain sans doute surestimé (arrêt précoce) et plus petit avec ponder, non mesuré | – | – |
 | `v23-tri-prises` | 22/12/2026 (image `v38`, en ligne 10:19 UTC) | Prises dont l'échange perd plus de 50 centipions essayées après les coups calmes, par-dessus la `v22-memoire`. Déployé pendant le match contre la `v36` (10+0.1, sans ponder) : +22 [+4 ; +41] Elo à 499 parties, puis +8 [−4 ; +19] à 1 261, match arrêté sans verdict : gain non confirmé. Pas de match contre la `v37` | – | – |
+| `v24-lmr-racine` | 22/12/2026 (image `v39`, en ligne 14:51 UTC) | Les coups calmes tardifs sont réduits (LMR) aussi à la racine, par-dessus la `v23-tri-prises`. +16 [+4 ; +28] Elo en arène contre le moteur de la `v38` en 10+0.1, sans ponder (1 105 parties, SPRT accepté) ; gain sans doute un peu surestimé (arrêt sur verdict) | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
 95 % d'environ 44 % à 97 %. Le score de la v1 mélange aussi deux configurations matérielles (voir plus bas).
@@ -88,6 +89,7 @@ ci-dessous a disparu le 23/11/2026.
 | 21/12 | `v36` (commit `153f1a9`) | Version `v21-spsa-2` : constantes du second réglage SPSA, sinon identique à la `v35`. Retour arrière : image `v35` |
 | 22/12 | `v37` (commit `e314704`) | Version `v22-memoire` : table et historique gardés d'un coup à l'autre, sinon identique à la `v36`. Retour arrière : image `v36` |
 | 22/12 | `v38` (commit `b0b55d0`) | Version `v23-tri-prises` : prises perdantes après les coups calmes, sinon identique à la `v37`. Retour arrière : image `v37` |
+| 22/12 | `v39` (commit `78114fb`) | Version `v24-lmr-racine` : LMR à la racine, sinon identique à la `v38`. Retour arrière : image `v38` |
 
 Historique Azure (jusqu'au 23/11/2026) :
 

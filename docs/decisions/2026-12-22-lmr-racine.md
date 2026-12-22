@@ -1,10 +1,10 @@
 # LMR à la racine : +16 Elo [+4 ; +28] contre la v38, SPRT accepté
 
 - **Date** : 22/12/2026 (match lancé vers 12:20 UTC)
-- **Type** : Résultat
-- **Statut** : En test (validé en match, ni fusionné ni déployé)
-- **Branche / commit** : `recherche-v39` @ `25d373f` + modifications non commitées (worktree `chessbot-v39`)
-- **Version concernée** : aucune (référence : `25d373f`, moteur de l'image `v38`)
+- **Type** : Décision + résultat
+- **Statut** : Retenue (déployée)
+- **Branche / commit** : `recherche-v39` @ `78114fb`, fusionnée dans `nnue`
+- **Version concernée** : `v24-lmr-racine` / image `v39` (référence : `25d373f`, moteur de l'image `v38`)
 
 ## Contexte
 
@@ -30,8 +30,9 @@ coups, scores et nœuds identiques à la référence (160/160).
 
 ## Conséquences et suite
 
-Candidat à la fusion. Dans la même série : parades en quiescence (`QS_EVASIONS`, SPRT en cours) et LMR logarithmique
-(`LMR_LOG`, réglage SPSA en cours, fait avec `ROOT_LMR` à 0). Déploiement à décider par l'utilisateur.
+Déployé le 22/12/2026 à 14:51 UTC à la demande de l'utilisateur (voir `VERSIONS.md`) ; retour arrière : image `v38`.
+Dans la même série : [parades en quiescence](2026-12-22-parades-quiescence.md), non retenues, et LMR logarithmique
+(`LMR_LOG`), dont le réglage SPSA tourne avec `ROOT_LMR` à 0 : ses valeurs seront à valider contre la `v39`.
 
 ## Liens
 
