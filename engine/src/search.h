@@ -41,9 +41,10 @@ struct SearchLimits {
 // Budget d'un coup (meme principe que `MinimaxBot.search` en Python).
 // `time_budget_ms` : plafond du bot ; `ms_left` < 0 : pas de pendule ;
 // `movetime_ms` >= 0 : temps impose pour ce coup ; `fullmove` : numero du coup
-// dans la partie, qui regle la part de la pendule a depenser.
+// dans la partie, qui regle la part de la pendule a depenser ; `uses_ponder` :
+// on reflechit aussi sur le temps adverse dans cette partie.
 SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms,
-                       int fullmove = 1);
+                       int fullmove = 1, bool uses_ponder = false);
 
 struct SearchInfo {
     int depth;
@@ -128,6 +129,7 @@ private:
     void poll_ponderhit();
     double hard_deadline() const;
     double elapsed_ms() const;
+    double counted_ms() const;
     std::vector<Move> principal_variation(Move first, int max_length);
     void record_killer(Move m, int ply);
     void update_history(Move m, int bonus, int ply);
