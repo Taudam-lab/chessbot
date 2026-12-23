@@ -195,6 +195,15 @@ constexpr double NEXT_DEPTH_COST = 3.0;
 // Lichess que 49 % de sa limite souple en mediane ; 70 % : +20 Elo [+5 ; +36]
 // (629 parties en 30+0.3).
 int TIME_NEW_DEPTH_PCT = 70;
+// Quand on reflechit sur le temps adverse (en pourcentage, options UCI).
+// TIME_PONDER_CREDIT_PCT : part du temps deja reflechi avant le ponderhit que
+// compte la limite souple (100 : tout ; sur Lichess, un coup devine ne prenait
+// alors que 40 % de son budget sur la pendule).
+// TIME_PONDER_BONUS_PCT : budget en plus, paye par les coups devines (0 : aucun).
+// A 50 et 25 contre la v39, ponder des deux cotes en 60+0.6 : +9 Elo [-3 ; +21]
+// a 746 parties (match en cours), pendule finale mediane 11 s au lieu de 30.
+int TIME_PONDER_CREDIT_PCT = 50;
+int TIME_PONDER_BONUS_PCT = 25;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
@@ -370,7 +379,8 @@ Move pick_move(const MoveList& list, int* scores) {
 
 }  // namespace
 
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove) {
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove,
+                       bool uses_ponder) {
     double soft = time_budget_ms, hard = time_budget_ms;
     if (movetime_ms >= 0) {
         soft = hard = std::min(time_budget_ms, movetime_ms);
@@ -378,6 +388,7 @@ SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_m
         // Une part du temps restant (selon l'avancement de la partie), plus
         // l'essentiel de l'increment ; jamais plus de la moitie du temps restant.
         double spend = ms_left / moves_to_go(fullmove) + INCREMENT_SHARE * increment_ms;
+        if (uses_ponder) spend *= 1 + TIME_PONDER_BONUS_PCT / 100.0;
         hard = std::min(hard, std::max(std::min(spend * HARD_LIMIT_FACTOR, ms_left / 2), MIN_MOVE_MS));
         soft = std::min(std::max(spend, MIN_MOVE_MS), hard);
     }
@@ -436,12 +447,19 @@ double Searcher::hard_deadline() const {
     return ponder_search_ ? ponderhit_ms_ + hard_deadline_ms_ : hard_deadline_ms_;
 }
 
-// Prend acte d'un ponderhit. Si l'on a deja reflechi plus longtemps que la
+// Temps ecoule vu par la limite souple : la reflexion d'avant le ponderhit n'y
+// compte que pour TIME_PONDER_CREDIT_PCT.
+double Searcher::counted_ms() const {
+    const double pondered = ponder_search_ && ponderhit_ms_ > 0 ? ponderhit_ms_ : 0;
+    return elapsed_ms() - pondered * (1 - TIME_PONDER_CREDIT_PCT / 100.0);
+}
+
+// Prend acte d'un ponderhit. Si le temps deja compte depasse la
 // limite souple, le coup est pret : on arrete tout de suite.
 void Searcher::poll_ponderhit() {
     if (!ponder_search_ || ponderhit_ms_ >= 0 || pondering_) return;
     ponderhit_ms_ = elapsed_ms();
-    if (ponderhit_ms_ >= soft_deadline_ms_) ponder_stop_ = true;
+    if (ponderhit_ms_ * (TIME_PONDER_CREDIT_PCT / 100.0) >= soft_deadline_ms_) ponder_stop_ = true;
 }
 
 void Searcher::check_time() {
@@ -669,10 +687,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         if (ponder_search_ && ponderhit_ms_ < 0) continue;
         double now = elapsed_ms();
         double target = std::min(soft_deadline * result.extension, hard_deadline());
-        if (now >= target) break;
+        double counted = counted_ms();
+        if (counted >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
-        if (soft_deadline < hard_deadline_ms_ && now >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
+        if (soft_deadline < hard_deadline_ms_ && counted >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
         if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
@@ -1107,6 +1126,8 @@ const std::vector<TuneParam>& tune_params() {
         {"TIME_MTG_OPENING", &TIME_MTG_OPENING, 5, 100},
         {"TIME_MTG_LATE", &TIME_MTG_LATE, 5, 100},
         {"TIME_NEW_DEPTH_PCT", &TIME_NEW_DEPTH_PCT, 10, 100},
+        {"TIME_PONDER_CREDIT_PCT", &TIME_PONDER_CREDIT_PCT, 0, 100},
+        {"TIME_PONDER_BONUS_PCT", &TIME_PONDER_BONUS_PCT, 0, 200},
     };
     return params;
 }

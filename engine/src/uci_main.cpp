@@ -161,6 +161,7 @@ public:
             } else if (cmd == "ucinewgame") {
                 stop_search();
                 position_ = Position();
+                uses_ponder_ = false;
                 searcher_->new_game();
             } else if (cmd == "setoption") {
                 stop_search();
@@ -293,6 +294,8 @@ private:
             // movestogo, nodes, mate : ignores.
         }
 
+        if (ponder) uses_ponder_ = true;
+
         bool white = position_.side_to_move() == WHITE;
         double ms_left = white ? wtime : btime;
         double increment = white ? winc : binc;
@@ -304,7 +307,8 @@ private:
             limits = plan_time(TIME_BUDGET_MS, -1, 0, movetime);
             clock = "movetime " + fixed(movetime / 1000, 2) + "s";
         } else if (ms_left >= 0) {
-            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1, position_.fullmove_number());
+            limits = plan_time(TIME_BUDGET_MS, ms_left, increment, -1, position_.fullmove_number(),
+                               uses_ponder_);
             clock = "pendule " + fixed(ms_left / 1000, 1) + "s +" + fixed(increment / 1000, 1) + "s";
         } else if (depth < MAX_PLY) {
             clock = "profondeur " + std::to_string(depth);
@@ -376,6 +380,9 @@ private:
     }
 
     Position position_;
+    // Un `go ponder` a ete recu dans cette partie : les coups devines feront
+    // gagner du temps, y compris pour les recherches ordinaires.
+    bool uses_ponder_ = false;
     std::unique_ptr<Searcher> searcher_;
     Thread thread_;
     std::atomic<bool> stop_flag_{false};
