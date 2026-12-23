@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -96,6 +97,29 @@ int LMR_DEEP_MOVE = 9;
 // (0 : desactive). A 8192 : -7 Elo [-20 ; +6], ecarte.
 int LMR_HIST_DIVISOR = 0;
 constexpr int LMR_MAX_REDUCTION = 4;
+// LMR logarithmique (LMR_LOG = 1, a la place des seuils ci-dessus), en centiemes
+// de demi-coup : LMR_LOG_BASE + 100 ln(profondeur) ln(rang) / (LMR_LOG_DIVISOR / 100).
+// Corrections : moins en PV, pour un killer et pour un bon historique
+// (LMR_LOG_HIST a l'historique maximal), plus si l'eval statique ne s'ameliore
+// pas depuis le coup precedent du meme camp, et plus aux noeuds ou l'on attend
+// une coupure (LMR_LOG_CUT). Valeurs de depart posees a la main, a regler par SPSA.
+int LMR_LOG = 0;
+int LMR_LOG_MIN_MOVE = 3;
+int LMR_LOG_BASE = 50;
+int LMR_LOG_DIVISOR = 225;
+int LMR_LOG_PV = 100;
+int LMR_LOG_KILLER = 100;
+int LMR_LOG_HIST = 200;
+int LMR_LOG_NOT_IMPROVING = 50;
+int LMR_LOG_CUT = 100;
+// ROOT_LMR = 1 : la LMR s'applique aussi aux coups calmes tardifs de la racine
+// (0 : tous les coups de la racine a pleine profondeur). A 1 : +16 Elo [+4 ; +28]
+// contre la v38 (1105 parties en 10+0.1, SPRT).
+int ROOT_LMR = 1;
+// QS_EVASIONS = 1 : en quiescence, un camp en echec essaie toutes ses parades au
+// lieu de pouvoir « ne rien faire », et un mat y est reconnu (0 : desactive).
+// Contre la v38 : -9 Elo [-30 ; +11] (447 parties, match arrete sans verdict).
+int QS_EVASIONS = 0;
 // Memoire entre deux coups d'une meme partie. TT_PERSIST = 1 : la table de
 // transposition reste valable d'une recherche a l'autre, et une position peut
 // occuper deux cases voisines, la moins utile des deux etant remplacee.
@@ -176,6 +200,29 @@ constexpr double MIN_STABLE_FACTOR = 0.5;
 constexpr double MIN_MOVE_MS = 50;
 
 constexpr int KILLER_SLOTS = 2 * MAX_PLY + 8;
+
+// LOG_TABLE.v[n] = 100 ln(n), pour la LMR logarithmique.
+struct LogTable {
+    int v[64];
+    LogTable() {
+        v[0] = 0;
+        for (int n = 1; n < 64; ++n) v[n] = int(100 * std::log(double(n)) + 0.5);
+    }
+};
+const LogTable LOG_TABLE;
+
+// Reduction de la LMR logarithmique, en demi-coups, avant plafonnement.
+// `index` : rang du coup (0 : le premier).
+int log_reduction(int depth, int index, bool pv, bool killer, bool improving, bool cut_node, int history) {
+    if (index < LMR_LOG_MIN_MOVE) return 0;
+    int r = LMR_LOG_BASE + LOG_TABLE.v[std::min(depth, 63)] * LOG_TABLE.v[std::min(index + 1, 63)] / LMR_LOG_DIVISOR;
+    if (pv) r -= LMR_LOG_PV;
+    if (killer) r -= LMR_LOG_KILLER;
+    if (!improving) r += LMR_LOG_NOT_IMPROVING;
+    if (cut_node) r += LMR_LOG_CUT;
+    r -= history * LMR_LOG_HIST / HISTORY_MAX;
+    return std::max(r, 0) / 100;
+}
 
 // Valeurs pour l'echange statique (le roi ne peut pas etre pris).
 constexpr int SEE_VALUE[6] = {100, 320, 330, 500, 900, 20000};
@@ -645,11 +692,16 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
     for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], previous_best, 0);
     sort_moves(moves, scores);
 
+    const bool in_check = pos_.in_check();
+    static_evals_[0] = LMR_LOG && !in_check ? corrected_eval() : -INFINITE_SCORE;
+
     best_move = NO_MOVE;
     best_score = -INFINITE_SCORE;
     for (int index = 0; index < moves.size; ++index) {
         Move m = moves.moves[index];
         moved_[0] = moved_index(m);
+        const bool quiet = !is_capture(m) && !is_promotion(m);
+        const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
         pos_.make_move(m);
         int score;
         if (index == 0) {
@@ -657,7 +709,17 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
         } else {
             // PVS : fenetre nulle d'abord, on ne paie la fenetre pleine que si
             // le coup bat le meilleur.
-            score = -negamax(depth - 1, -alpha - 1, -alpha, 1);
+            int reduction = 0;
+            if (ROOT_LMR && depth >= 3 && quiet && !in_check && !pos_.in_check()) {
+                if (LMR_LOG) {
+                    const bool killer = m == killers_[0][0] || m == killers_[0][1];
+                    reduction = std::min(log_reduction(depth, index, true, killer, true, false, history), depth - 1);
+                } else if (index >= LMR_MIN_MOVE) {
+                    reduction = index < LMR_DEEP_MOVE ? 1 : 2;
+                }
+            }
+            score = -negamax(depth - 1 - reduction, -alpha - 1, -alpha, 1, -1, NO_MOVE, true);
+            if (reduction && score > alpha) score = -negamax(depth - 1, -alpha - 1, -alpha, 1, -1, NO_MOVE, true);
             if (score > alpha && score < beta) score = -negamax(depth - 1, -beta, -alpha, 1);
         }
         pos_.unmake_move(m);
@@ -674,7 +736,7 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
     }
 }
 
-int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, Move excluded) {
+int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, Move excluded, bool cut_node) {
     ++nodes_;
     check_time();
 
@@ -710,7 +772,10 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     // final devra depasser pour etre qualifie d'exact.
     const int alpha_origin = alpha;
 
-    if (depth <= 0) return limits_.use_quiescence ? quiescence(alpha, beta, ply) : evaluate(pos_);
+    if (depth <= 0) {
+        if (!limits_.use_quiescence) return evaluate(pos_);
+        return quiescence(alpha, beta, ply, QS_EVASIONS && (known_check >= 0 ? known_check != 0 : pos_.in_check()));
+    }
 
     // IIR : pas de coup de la table, la position est neuve ; un demi-coup de
     // moins suffit a en trouver un pour la recherche suivante.
@@ -721,6 +786,10 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     // Estimation pour la reverse futility et le null move : le score de la table
     // vient d'une recherche, il est plus fiable dans le sens que sa borne garantit.
     int eval = static_eval;
+    // L'eval du camp au trait monte-t-elle depuis son coup precedent ? S'il etait
+    // alors en echec (-INFINITE_SCORE), on suppose que oui.
+    static_evals_[ply] = static_eval;
+    const bool improving = ply < 2 || static_eval > static_evals_[ply - 2];
     if (TT_EVAL && !in_check && tt_depth >= 0 && std::abs(tt_score) < MATE_THRESHOLD &&
         (tt_score > eval ? tt_lower : tt_upper))
         eval = tt_score;
@@ -742,7 +811,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         moved_[ply] = -1;
         pos_.make_null_move();
         prefetch_tt();
-        int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1);
+        int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1, -1, NO_MOVE, !cut_node);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
     }
@@ -784,7 +853,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
             tt_depth >= depth - 3 && std::abs(tt_score) < MATE_THRESHOLD && ply < 2 * root_depth_ &&
             ply < MAX_PLY - 8) {
             const int target = tt_score - SINGULAR_MARGIN * depth;
-            const int others = negamax((depth - 1) / 2, target - 1, target, ply, in_check, m);
+            const int others = negamax((depth - 1) / 2, target - 1, target, ply, in_check, m, cut_node);
             if (others < target)
                 singular = !pv && others < target - SINGULAR_DOUBLE_MARGIN ? 2 : 1;
             else if (target >= beta && !pv)
@@ -834,20 +903,27 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         const int new_depth = depth - 1 + extension;
         int score;
         if (index == 0) {
-            score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
+            score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check, NO_MOVE, !pv && !cut_node);
         } else {
             // LMR : un coup calme mal classe est sonde en profondeur reduite.
             int reduction = 0;
-            if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet) {
+            if (LMR_LOG) {
+                // Plafond : le sondage descend au plus jusqu'a la quiescence.
+                if (depth >= 3 && extension == 0 && !in_check && quiet)
+                    reduction = std::min(log_reduction(depth, index, pv, m == killers_[ply][0] || m == killers_[ply][1],
+                                                       improving, cut_node, history),
+                                         new_depth);
+            } else if (depth >= 3 && index >= LMR_MIN_MOVE && extension == 0 && !in_check && quiet) {
                 reduction = index < LMR_DEEP_MOVE ? 1 : 2;
                 if (LMR_HIST_DIVISOR) {
                     reduction -= history / LMR_HIST_DIVISOR;
                     reduction = std::min(std::max(reduction, 0), std::min(LMR_MAX_REDUCTION, new_depth - 1));
                 }
             }
-            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, gives_check);
+            score = -negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, gives_check, NO_MOVE,
+                             reduction > 0 || !cut_node);
             if (reduction && score > alpha)
-                score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1, gives_check);
+                score = -negamax(new_depth, -alpha - 1, -alpha, ply + 1, gives_check, NO_MOVE, !cut_node);
             if (alpha < score && score < beta) score = -negamax(new_depth, -beta, -alpha, ply + 1, gives_check);
         }
         pos_.unmake_move(m);
@@ -890,46 +966,57 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     return best_score;
 }
 
-int Searcher::quiescence(int alpha, int beta, int ply) {
+int Searcher::quiescence(int alpha, int beta, int ply, bool in_check) {
     ++nodes_;
     check_time();
 
-    const int stand_pat = corrected_eval();
+    // En echec, on ne peut pas « ne rien faire » : pas d'eval statique, toutes
+    // les parades sont essayees. Seules les prises prolongent la quiescence, une
+    // suite d'echecs y est donc finie.
+    const bool evading = in_check && ply < MAX_PLY;
+    const int stand_pat = evading ? -INFINITE_SCORE : corrected_eval();
     // On suppose qu'il existe toujours un coup au moins aussi bon que « ne
     // rien faire » : faux en zugzwang, mais approximation standard.
     if (stand_pat >= beta) return stand_pat;
     if (stand_pat > alpha) alpha = stand_pat;
     if (ply >= MAX_PLY) return stand_pat;
 
-    MoveList captures;
-    generate_captures(pos_, captures);
+    MoveList moves;
+    if (evading) generate_pseudo_legal(pos_, moves);
+    else generate_captures(pos_, moves);
     int scores[256];
-    for (int i = 0; i < captures.size; ++i) scores[i] = capture_score(captures.moves[i]);
+    for (int i = 0; i < moves.size; ++i)
+        scores[i] = evading ? move_score(moves.moves[i], NO_MOVE, ply) : capture_score(moves.moves[i]);
 
     int best_score = stand_pat;
-    for (int i = 0; i < captures.size; ++i) {
-        Move m = pick_move(captures, scores);
-        // Delta pruning : meme en empochant la piece prise, ce coup ne
-        // remonte pas jusqu'a alpha.
-        PieceType victim = move_flag(m) == EN_PASSANT ? PAWN : type_of(pos_.piece_on(move_to(m)));
-        int gain = piece_value(victim);
-        if (is_promotion(m)) gain += piece_value(promotion_type(m)) - piece_value(PAWN);
-        if (stand_pat + gain + DELTA_MARGIN < alpha) continue;
-        // Prise perdante : l'adversaire reprend et le camp au trait y laisse du materiel.
-        if (QS_SEE && !see_ge(pos_, m, 0)) continue;
+    int legal_count = 0;
+    for (int i = 0; i < moves.size; ++i) {
+        Move m = pick_move(moves, scores);
+        if (!evading) {
+            // Delta pruning : meme en empochant la piece prise, ce coup ne
+            // remonte pas jusqu'a alpha.
+            PieceType victim = move_flag(m) == EN_PASSANT ? PAWN : type_of(pos_.piece_on(move_to(m)));
+            int gain = piece_value(victim);
+            if (is_promotion(m)) gain += piece_value(promotion_type(m)) - piece_value(PAWN);
+            if (stand_pat + gain + DELTA_MARGIN < alpha) continue;
+            // Prise perdante : l'adversaire reprend et le camp au trait y laisse du materiel.
+            if (QS_SEE && !see_ge(pos_, m, 0)) continue;
+        }
 
         pos_.make_move(m);
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
             continue;
         }
-        int score = -quiescence(-beta, -alpha, ply + 1);
+        ++legal_count;
+        int score = -quiescence(-beta, -alpha, ply + 1, QS_EVASIONS && pos_.in_check());
         pos_.unmake_move(m);
 
         if (score > best_score) best_score = score;
         if (best_score > alpha) alpha = best_score;
         if (alpha >= beta) break;
     }
+    if (evading && legal_count == 0) return -MATE_SCORE + ply;
     return best_score;
 }
 
@@ -982,6 +1069,17 @@ const std::vector<TuneParam>& tune_params() {
         {"LMR_DEEP_MOVE", &LMR_DEEP_MOVE, 2, 30},
         {"DELTA_MARGIN", &DELTA_MARGIN, 0, 600},
         {"LMR_HIST_DIVISOR", &LMR_HIST_DIVISOR, 0, 65536},
+        {"LMR_LOG", &LMR_LOG, 0, 1},
+        {"LMR_LOG_MIN_MOVE", &LMR_LOG_MIN_MOVE, 1, 12},
+        {"LMR_LOG_BASE", &LMR_LOG_BASE, -200, 300},
+        {"LMR_LOG_DIVISOR", &LMR_LOG_DIVISOR, 100, 600},
+        {"LMR_LOG_PV", &LMR_LOG_PV, 0, 300},
+        {"LMR_LOG_KILLER", &LMR_LOG_KILLER, 0, 300},
+        {"LMR_LOG_HIST", &LMR_LOG_HIST, 0, 800},
+        {"LMR_LOG_NOT_IMPROVING", &LMR_LOG_NOT_IMPROVING, 0, 300},
+        {"LMR_LOG_CUT", &LMR_LOG_CUT, 0, 400},
+        {"ROOT_LMR", &ROOT_LMR, 0, 1},
+        {"QS_EVASIONS", &QS_EVASIONS, 0, 1},
         {"ASPIRATION_DELTA", &ASPIRATION_DELTA, 0, 500},
         {"ASPIRATION_MIN_DEPTH", &ASPIRATION_MIN_DEPTH, 1, 20},
         {"IIR_MIN_DEPTH", &IIR_MIN_DEPTH, 0, 20},

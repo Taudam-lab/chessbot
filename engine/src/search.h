@@ -115,8 +115,11 @@ private:
     // l'a deja calcule ; -1 sinon.
     // `excluded` : coup a ignorer, pour verifier que le coup de la table est
     // nettement meilleur que les autres (extensions singulieres).
-    int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE);
-    int quiescence(int alpha, int beta, int ply);
+    // `cut_node` : on s'attend a ce qu'un coup depasse beta (fenetre nulle, apres
+    // un noeud ou l'on attendait l'inverse) ; ne sert qu'a la LMR logarithmique.
+    int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE,
+                bool cut_node = false);
+    int quiescence(int alpha, int beta, int ply, bool in_check);
     void search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
     int capture_score(Move m) const;
@@ -172,6 +175,7 @@ private:
     static constexpr int CORRECTION_TABLES = 3;
     std::vector<std::int16_t> correction_;
     void correction_slots(int (&slots)[CORRECTION_TABLES]) const;
+    int static_evals_[2 * MAX_PLY + 8];  // eval statique a chaque demi-coup (-INFINITE_SCORE en echec)
     int root_depth_ = 0;
     std::uint64_t nodes_ = 0;
     Move partial_best_ = NO_MOVE;
