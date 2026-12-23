@@ -60,19 +60,29 @@ class Param:
 #: Valeurs de depart = constantes actuelles de engine/src/search.cpp.
 #: Reglage 1 (10-12/12/2026) : elagages, null move, LMR, delta (valeurs
 #: retenues dans search.cpp). Reglage 2 (20/12/2026) : les constantes ajoutees
-#: depuis. Reglage 3 (22/12/2026) : la LMR logarithmique, en centiemes de demi-coup.
+#: depuis. Reglage 3 (22/12/2026) : la LMR logarithmique, en centiemes de demi-coup
+#: (rejetee en match). Reglage 4 (23/12/2026) : celles du reglage 1, faites avec
+#: net2, et les marges de l'echange statique, jamais reglees (+20 Elo, retenues).
 PARAMS = (
-    Param("LMR_LOG_MIN_MOVE", 3, 1, 8, 0.7),
-    Param("LMR_LOG_BASE", 50, -200, 300, 20.0),
-    Param("LMR_LOG_DIVISOR", 225, 100, 600, 20.0),
-    Param("LMR_LOG_PV", 100, 0, 300, 25.0),
-    Param("LMR_LOG_KILLER", 100, 0, 300, 25.0),
-    Param("LMR_LOG_HIST", 200, 0, 800, 40.0),
-    Param("LMR_LOG_NOT_IMPROVING", 50, 0, 300, 20.0),
-    Param("LMR_LOG_CUT", 100, 0, 400, 25.0),
+    Param("RFP_MAX_DEPTH", 6, 1, 12, 1.0),
+    Param("RFP_MARGIN", 67, 10, 300, 10.0),
+    Param("FUTILITY_MAX_DEPTH", 5, 1, 8, 1.0),
+    Param("FUTILITY_BASE", 61, 0, 400, 15.0),
+    Param("FUTILITY_MARGIN", 96, 10, 400, 15.0),
+    Param("NULL_MOVE_MIN_DEPTH", 2, 1, 8, 1.0),
+    Param("NULL_MOVE_BASE_REDUCTION", 3, 1, 6, 1.0),
+    Param("NULL_MOVE_DEPTH_DIVISOR", 3, 2, 12, 1.0),
+    Param("LMR_MIN_MOVE", 4, 1, 12, 1.0),
+    Param("LMR_DEEP_MOVE", 9, 2, 30, 1.5),
+    Param("DELTA_MARGIN", 265, 0, 600, 25.0),
+    Param("SEE_MAX_DEPTH", 5, 0, 12, 1.0),
+    Param("SEE_MARGIN", 107, 0, 400, 15.0),
+    Param("SEE_ORDER_MARGIN", 44, 0, 400, 15.0),
+    Param("QUIET_SEE_MAX_DEPTH", 6, 0, 12, 1.0),
+    Param("QUIET_SEE_MARGIN", 51, 0, 400, 10.0),
 )
 #: Options fixes des deux moteurs, comme en production.
-FIXED_OPTIONS = {"Hash": "256", "LMR_LOG": "1"}
+FIXED_OPTIONS = {"Hash": "256"}
 
 
 def schedule(k: int, total: int, r_end: float) -> tuple[list[float], list[float]]:
