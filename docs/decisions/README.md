@@ -5,6 +5,8 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 23/12/2026 | [Réglage SPSA des élagages](2026-12-23-spsa-elagages-null-move-see.md) | Décision + résultat | Retenue | Déployé (image v42) : 16 constantes (élagages, null move, LMR, SEE) réglées par SPSA avec `net23`, 5 000 paires : +20 Elo [+5 ; +34] contre la v40 sur 618 parties en 10+0.1, SPRT accepté |
+| 23/12/2026 | [Idées de recherche en match](2026-12-23-mesures-hors-ligne-recherche.md) | Résultat | Écartées / non concluante | Nettes hors ligne, sans gain prouvé contre la v40 : élagage des coups calmes perdants +4 [−5 ; +12] (2 000 parties), reverse futility selon l'amélioration −11 [−26 ; +4] (rejetée), clé de prise en passant corrigée −22 [−40 ; −4] (rejetée, cause non trouvée) ; moyenne des poids de net23 et table plus grande : rien |
 | 23/12/2026 | [LMR apprise](2026-12-23-lmr-apprise.md) | Résultat | Non concluante | Réductions apprises sur 1,5 M de cas : coût ×0,91 et ratés ×0,73 hors ligne, mais la LMR log rejetée en match y paraît bonne aussi ; mesure non prédictive, pas de match |
 | 23/12/2026 | [Temps selon les nœuds](2026-12-23-temps-selon-les-noeuds.md) | Résultat | Non concluante | Temps selon la part des nœuds du meilleur coup, budget +25 % : −14 Elo [−34 ; +5] contre la v39 sur 244 parties en 30+0.3, match arrêté sans verdict, non déployé |
 | 23/12/2026 | [Vérification du livre](2026-12-23-verification-livre.md) | Décision + résultat | Retenue | Déployé (image v40) sans match : 45 coups du livre perdent 20 cp ou plus selon Stockfish (8 en perdent 50 ou plus), rencontrés dans environ 5 % des parties ; 50 coups corrigés |
