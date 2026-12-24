@@ -35,11 +35,11 @@ Où trouver quoi :
 
 ### Version en production
 
-`v27-spsa-3` (image `v42`, depuis le 23/12/2026) : réseau `net23-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
+`v28-vitesse-2` (image `v43`, depuis le 24/12/2026) : réseau `net23-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
 ## Progression du bot
 
-Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v27-spsa-3`) désigne ce qui change dans le jeu ; celui de l'image (`v42`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v28-vitesse-2`) désigne ce qui change dans le jeu ; celui de l'image (`v43`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
 
 | Version | Image | Date | Changement | Elo en arène |
 |---|---|---|---|---|
@@ -75,7 +75,8 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v24-lmr-racine` | `v39` | 22/12 | réduction des coups tardifs (LMR) aussi à la racine | +16 [+4 ; +28] |
 | `v25-livre-corrige` | `v40` | 23/12 | 50 coups du livre corrigés | non mesuré |
 | `v26-temps-ponder` | `v41` | 23/12 | plus de temps par coup quand le bot réfléchit sur le temps adverse | +5 [−5 ; +16] contre l'image `v39`, en 60+0.6, non confirmé |
-| `v27-spsa-3` (en production) | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
+| `v28-vitesse-2` (en production) | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
+| `v27-spsa-3` | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
