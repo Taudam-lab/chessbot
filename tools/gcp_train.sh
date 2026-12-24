@@ -18,7 +18,8 @@
 #
 # Portable eteint : avec --detach, le script rend la main des que l'entrainement
 # tourne et ne supprime plus la VM (sinon, sa propre fermeture la supprimerait).
-# Reseaux, poids et journaux de chaque epoque arrivent dans GCS ; la VM est
+# Reseaux, poids et journaux de chaque epoque arrivent dans GCS ; la VM s'eteint
+# a la fin (seul le disque reste facture, la supprimer), et elle est
 # supprimee par GCP apres --hours, a regler un peu au-dessus de la duree prevue.
 #
 # Usage (Git Bash, depuis n'importe ou dans le depot) :
@@ -27,11 +28,12 @@
 #
 # Options :
 #   --name NOM            nom du reseau (obligatoire) : data/nnue/NOM.bin en local
-#   --data gs://B/P       donnees (defaut : gs://taudambot-chess-nnue/gen2), tous les .zst dessous
+#   --data gs://B/P       donnees (defaut : gs://taudambot-chess-nnue/gen2), tous les .zst dessous ;
+#                         repetable (ex. gen2 puis gen3), meme bucket pour tous
 #   --machine TYPE        (defaut : g2-standard-16 : 16 vCPU, 64 Go, 1 GPU L4)
 #   --accelerator SPEC    pour une machine sans GPU integre, ex. type=nvidia-tesla-t4,count=1
 #   --zone ZONE           (defaut : europe-west1-b)
-#   --hours H             duree maximale de la VM (defaut : 8)
+#   --hours H             duree maximale de la VM (defaut : 8), en heures ou 8h30m
 #   --service-account SA  (defaut : chessbot-datagen@taudambot-chess.iam.gserviceaccount.com)
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
 #   --detach              lancer puis rendre la main (le portable peut s'eteindre)
@@ -44,7 +46,7 @@ ZONE=europe-west1-b
 MACHINE=g2-standard-16
 ACCELERATOR=
 HOURS=8
-DATA=gs://taudambot-chess-nnue/gen2
+DATA=()
 SERVICE_ACCOUNT=chessbot-datagen@taudambot-chess.iam.gserviceaccount.com
 IMAGE_FAMILY=pytorch-2-9-cu129-ubuntu-2204-nvidia-580
 NET=
@@ -59,7 +61,7 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 while [[ $# -gt 0 ]]; do
   case $1 in
     --name) NET=$2; shift 2 ;;
-    --data) DATA=${2%/}; shift 2 ;;
+    --data) DATA+=("${2%/}"); shift 2 ;;
     --machine) MACHINE=$2; shift 2 ;;
     --accelerator) ACCELERATOR=$2; shift 2 ;;
     --zone) ZONE=$2; shift 2 ;;
@@ -76,13 +78,17 @@ while [[ $# -gt 0 ]]; do
 done
 TRAIN_ARGS=("$@")
 [[ -n $NET && $NET =~ ^[A-Za-z0-9_-]+$ ]] || { echo "--name : nom simple obligatoire (lettres, chiffres, - et _)" >&2; exit 2; }
-[[ $DATA == gs://* ]] || { echo "--data : gs://BUCKET/PREFIXE attendu" >&2; exit 2; }
-[[ $HOURS =~ ^[0-9]+$ && $HOURS -ge 1 ]] || { echo "--hours : nombre entier d'heures attendu" >&2; exit 2; }
+[[ ${#DATA[@]} -gt 0 ]] || DATA=(gs://taudambot-chess-nnue/gen2)
+for d in "${DATA[@]}"; do
+  [[ $d == gs://* ]] || { echo "--data : gs://BUCKET/PREFIXE attendu" >&2; exit 2; }
+done
+[[ $HOURS =~ ^[1-9][0-9]*$ ]] && HOURS=${HOURS}h
+[[ $HOURS =~ ^[1-9][0-9]*h([0-9]+m)?$ ]] || { echo "--hours : 8 ou 8h30m attendu" >&2; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-BUCKET=${DATA#gs://}
+BUCKET=${DATA[0]#gs://}
 BUCKET=gs://${BUCKET%%/*}
 NETS=$BUCKET/nets/$NET
 NAME=train-$NET-$(date +%Y%m%d-%H%M%S)
@@ -106,6 +112,14 @@ fetch_nets() {
   done
 }
 
+# Copie de chaque dossier de donnees : les tranches sont rangees par VM de
+# generation (noms uniques), data/*/*.zst les prend toutes.
+COPY=
+for d in "${DATA[@]}"; do
+  COPY+="echo \"copie de $d...\"
+gcloud storage cp -r \"$d/*\" data/ >> copy.log 2>&1 || { tail -5 copy.log; exit 1; }
+"
+done
 QUOTED_ARGS=
 [[ ${#TRAIN_ARGS[@]} -gt 0 ]] && QUOTED_ARGS=$(printf ' %q' "${TRAIN_ARGS[@]}")
 cp tools/train_nnue768.py "$WORK/"
@@ -114,7 +128,7 @@ cat > "$WORK/run.sh" <<EOF
 set -euo pipefail
 cd ~
 exec > >(tee -a setup.log) 2>&1
-trap 'code=\$?; [[ -f ~/train.exit ]] || echo "installation:\$code" > ~/train.exit; gcloud storage cp ~/setup.log "$NETS/$NET-setup.log" >/dev/null 2>&1' EXIT
+trap 'code=\$?; [[ -f ~/train.exit ]] || echo "installation:\$code" > ~/train.exit; gcloud storage cp ~/setup.log "$NETS/$NET-setup.log" >/dev/null 2>&1; ((${DETACH})) && sudo poweroff' EXIT
 
 # Le pilote NVIDIA s'installe au premier demarrage de l'image : on l'attend.
 for i in \$(seq 1 60); do nvidia-smi >/dev/null 2>&1 && break; sleep 10; done
@@ -134,9 +148,7 @@ fi
 echo "Python : \$PY (\$(\$PY -c 'import torch; print(torch.__version__)'))"
 
 mkdir -p data out
-echo "copie de $DATA..."
-gcloud storage cp -r "$DATA/*" data/ > copy.log 2>&1 || { tail -5 copy.log; exit 1; }
-echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut -f1)"
+${COPY}echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut -f1)"
 
 # Depose chaque reseau d'epoque, ses poids et le journal du moment des qu'ils
 # sont ecrits (noms uniques : pas d'ecrasement).
@@ -162,8 +174,8 @@ done
 echo \$code > ~/train.exit
 EOF
 
-echo "VM Spot $NAME : $MACHINE${ACCELERATOR:+ + $ACCELERATOR}, zone $ZONE, projet $PROJECT (supprimee au plus tard apres ${HOURS} h)"
-echo "Donnees : $DATA/  ->  reseaux : $NETS/ et data/nnue/$NET*.bin"
+echo "VM Spot $NAME : $MACHINE${ACCELERATOR:+ + $ACCELERATOR}, zone $ZONE, projet $PROJECT (supprimee au plus tard apres $HOURS)"
+echo "Donnees : ${DATA[*]}  ->  reseaux : $NETS/ et data/nnue/$NET*.bin"
 echo "train_nnue768 :${QUOTED_ARGS:- (options par defaut)} --device cuda"
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "--- script distant (run.sh) ---"
@@ -179,7 +191,7 @@ fi
 cleanup() {
   status=$?
   if [[ -n ${CREATED:-} && -n ${DETACHED:-} ]]; then
-    echo "VM $NAME laissee en marche : resultats dans $NETS/, suppression par GCP apres ${HOURS} h"
+    echo "VM $NAME laissee en marche : resultats dans $NETS/, suppression par GCP apres $HOURS"
   elif [[ -n ${CREATED:-} ]]; then
     fetch_nets
     if [[ $KEEP -eq 1 ]]; then
@@ -200,7 +212,7 @@ ACCEL_FLAGS=()
 [[ -n $ACCELERATOR ]] && ACCEL_FLAGS=(--accelerator="$ACCELERATOR")
 gc compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" ${ACCEL_FLAGS[@]+"${ACCEL_FLAGS[@]}"} \
   --maintenance-policy=TERMINATE --provisioning-model=SPOT --instance-termination-action=DELETE \
-  --max-run-duration="${HOURS}h" \
+  --max-run-duration="$HOURS" \
   --image-family="$IMAGE_FAMILY" --image-project=deeplearning-platform-release \
   --boot-disk-size=200GB --boot-disk-type=pd-ssd --metadata=install-nvidia-driver=True \
   --service-account="$SERVICE_ACCOUNT" --scopes=storage-rw --labels=purpose=train >/dev/null
