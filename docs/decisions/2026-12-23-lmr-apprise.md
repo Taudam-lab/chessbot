@@ -2,7 +2,7 @@
 
 - **Date** : 23/12/2026
 - **Type** : Résultat
-- **Statut** : Non concluante (arrêtée avant intégration au moteur, aucun match)
+- **Statut** : Non concluante (match arrêté sans verdict, option désactivée)
 - **Branche / commit** : `lmr-apprise` sur `55b1830`, non commitée (dossier `chessbot-lmr-apprise`)
 - **Version concernée** : aucune (moteur de la `v39`)
 
@@ -38,8 +38,22 @@ Sans `-DLMR_SAMPLES`, la recherche est identique à la v39 (5 392 901 nœuds sur
 
 ## Conséquences et suite
 
-- Pas d'intégration ni de match. L'outil de collecte reste sur la branche.
+- D'abord ni intégration ni match, puis essai en match (voir « Suite »). L'outil de collecte reste sur la branche.
 - Un modèle plus riche n'aurait d'intérêt qu'avec une mesure sur l'arbre entier.
+
+## Suite (23/12/2026) : essai en match, arrêté sans verdict
+
+Règle à 8 informations mise dans le moteur sous forme de tableau (`LMR_LEARNED`, 0 par défaut), prix d'un raté lissé
+entre profondeurs. À 0 : recherche identique à la v39. À 1 : nœuds ×1,105 [1,020 ; 1,197] à profondeur 12 (120
+positions), vitesse −0,8 %.
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| `LMR_LEARNED=1` vs moteur de la `v39` (`55b1830`) | 10+0.1 | 263 | 49,6 % (40 V / 181 N / 42 D) | −1 [−24 ; +21], sur 131 paires complètes |
+
+SPRT [0 ; 10] : LLR −0,58 à 125 paires, arrêté à la demande de l'utilisateur. Rien n'est montré, ni gain ni perte.
+Journal : `chessbot-lmr-apprise/data/arena-20261223-123157-final.log`. Un premier lancement (`arena-20261223-122854`),
+sans le réseau sur la VM, n'est pas valide et n'est pas compté.
 
 ## Liens
 

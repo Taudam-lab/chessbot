@@ -12,6 +12,7 @@ Où trouver quoi :
 | Document | Contenu |
 |---|---|
 | [`engine/README.md`](engine/README.md) | compiler, vérifier et utiliser le moteur C++ |
+| [Progression du bot](#progression-du-bot) | toutes les versions, de la v1 à celle en production, et leur gain |
 | [`VERSIONS.md`](VERSIONS.md) | versions déployées, images, mesures de chacune |
 | [`docs/decisions/`](docs/decisions/README.md) | une fiche par décision ou résultat, échecs compris |
 
@@ -19,39 +20,66 @@ Où trouver quoi :
 
 **Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un seul cœur.
 
-- approfondissement itératif (un coup jouable à tout instant) et recherche à fenêtre nulle (PVS) ;
-- table de transposition (256 Mo en production, 16 par défaut ; chaque recherche repart d'une table vide) ;
-- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, heuristique d'historique ;
-- élagages : reverse futility, futility, null move adaptatif, Late Move Reductions ;
-- extension d'échec, quiescence avec delta pruning ;
+- approfondissement itératif (un coup jouable à tout instant), fenêtres d'aspiration et recherche à fenêtre nulle (PVS) ;
+- table de transposition (256 Mo en production, 16 par défaut), gardée d'un coup à l'autre pendant la partie ;
+- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, coups calmes selon leur historique, puis prises perdantes ;
+- élagages : reverse futility, futility, null move selon la profondeur et l'avance, coups perdants à l'échange statique (prises et coups calmes) ;
+- réductions : Late Move Reductions, y compris à la racine, et réduction des positions sans coup de la table (IIR) ;
+- extensions d'échec et singulières, quiescence avec delta pruning ;
+- correction de l'évaluation statique selon les erreurs passées (historique de correction) ;
 - réflexion sur le temps adverse (ponder).
 
 **Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 8` (SCReLU, une sortie par tranche de nombre de pièces), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
 
-**Gestion du temps** : chaque coup dépense une part de la pendule qui grandit au fil de la partie (1/45 au début, 1/25 à partir du coup 40), plus 80 % de l'incrément. La recherche s'allonge si le meilleur coup change ou si le score chute, et se raccourcit s'il est stable.
+**Gestion du temps** : chaque coup dépense une part de la pendule qui grandit au fil de la partie (1/45 au début, 1/25 à partir du coup 40), plus 80 % de l'incrément, et 25 % de budget en plus quand le bot réfléchit sur le temps adverse. Une nouvelle profondeur ne se lance que si moins de 70 % du budget est dépensé. La recherche s'allonge si le meilleur coup change ou si le score chute, et se raccourcit s'il est stable.
 
 ### Version en production
 
-`v17-nullmove-table` (image `v32`, depuis le 20/12/2026) : réseau `net23-512-s8` (données jouées par le moteur lui-même), constantes réglées par SPSA, pénalité d'historique pour l'ordre des coups, recherche accélérée de 11 %, élagage des prises perdantes, historique de correction, extensions singulières, table de transposition de 256 Mo, null move réduit selon l'avance. Les étapes marquantes, mesurées en arène contre la version précédente :
+`v27-spsa-3` (image `v42`, depuis le 23/12/2026) : réseau `net23-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
-| Version | Changement | Elo en arène (95 %) |
-|---|---|---|
-| v4 | moteur réécrit en C++, environ 30 fois plus rapide | au moins +400 (40 parties) |
-| v5 | évaluation par réseau NNUE (`net1`) | +305 [+252 ; +372] |
-| v6 | élagages et gestion du temps | +191 [+150 ; +238] |
-| v7 | réflexion sur le temps adverse | +69 [+42 ; +97] |
-| v8 | réseau `net2`, entraîné sur 600 M de positions | +357 [+317 ; +405] |
-| v9 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
-| v10 | constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
-| v11 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23] |
-| v12 | élagage des prises perdantes | +34 [+17 ; +52] |
-| v13 | historique de correction et extensions singulières | +70 [+48 ; +92] |
-| v14 | table de transposition de 256 Mo au lieu de 16 | +44 [+23 ; +64] en 60+1 |
-| v15 | 8 sorties du réseau selon le nombre de pièces (`net2-512-s8`) | +13 [+3 ; +24] |
-| v16 | réseau `net23-512-s8`, entraîné aussi sur des parties du moteur actuel (gen 3) | +68 [+54 ; +82] |
-| v17 | null move réduit selon l'avance, coup de la table gardé sur un échec bas | +33 [+20 ; +47] |
+## Progression du bot
 
-Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v27-spsa-3`) désigne ce qui change dans le jeu ; celui de l'image (`v42`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+
+| Version | Image | Date | Changement | Elo en arène |
+|---|---|---|---|---|
+| `v1-uci-launch` | `v4` (Azure) | 16/09 | première version : moteur Python, évaluation classique | – |
+| `v2-pypy-warmup` | `v5` (Azure) | 20/09 | moteur sous PyPy, gestion de l'incrément | non mesuré |
+| `v3-pions-captures` | `v8` | 29/11 | structure de pions, générateur de captures pour la quiescence | non mesuré |
+| `v4-moteur-cpp` | `v9` | 01/12 | **moteur réécrit en C++**, environ 30 fois plus rapide | au moins +400 en 30+0.3, sur 40 parties, contre le moteur Python sous CPython |
+| `v4-livre-elite` | `v10` | 02/12 | livre d'ouvertures tiré de la Lichess Elite Database | +72 [+30 ; +117] contre le moteur sans livre, en 60+1 |
+| `v5-nnue` | `v11` | 06/12 | **évaluation par réseau NNUE** (`net1`) | +305 [+252 ; +372] |
+| `v5-livre-best-move` | `v13` | 06/12 | le livre joue toujours son coup de plus gros poids | +28 [−11 ; +67], non confirmé |
+| `v6-elagage` | `v16` | 07/12 | reverse futility, futility, null move adaptatif, gestion du temps | +191 [+150 ; +238] |
+| `v6-noirs-e5` | `v17` | 07/12 | le livre répond 1...e5 à 1.e4 au lieu de 1...c5 | écart non significatif |
+| `v7-ponder` | `v20` | 07/12 | réflexion sur le temps adverse | +69 [+42 ; +97] |
+| `v7-ponder-t2d` | `v20` | 08/12 | même image sur une VM plus rapide (t2d-standard-1) : environ 2,6 fois plus de nœuds/s en partie | non mesuré |
+| `v8-net2` | `v21` | 09/12 | **réseau `net2`**, entraîné sur 600 M de positions | +357 [+317 ; +405] |
+| `v9-net2-512` | `v22` | 11/12 | couche cachée de 512 (`net2-512`) | +68 [+42 ; +95] |
+| `v9-avx2` | `v23` | 11/12 | compilation AVX2 : +12,8 % de nœuds/s | recherche identique, pas de match |
+| `v10-spsa` | `v24` | 13/12 | 11 constantes de recherche réglées par SPSA | +28 [+6 ; +50] en 30+0.3, +21 [−3 ; +45] en 10+0.1 |
+| `v11-historique` | `v25` | 13/12 | pénalité d'historique (ordre des coups calmes) | +10 [−4 ; +23], non confirmé |
+| `v11-vitesse` | `v26` | 13/12 | choix des coups sans tri complet : +11,4 % de nœuds/s | recherche identique, pas de match |
+| `v12-prises-perdantes` | `v27` | 13/12 | élagage des prises perdantes | +34 [+17 ; +52] contre l'image `v25` |
+| `v13-correction-singulieres` | `v28` | 14/12 | historique de correction et extensions singulières | +70 [+48 ; +92] |
+| `v14-hash-256` | `v29` | 14/12 | table de transposition de 256 Mo au lieu de 16 | +44 [+23 ; +64] en 60+1 |
+| `v15-sorties-par-phase` | `v30` | 15/12 | 8 sorties du réseau selon le nombre de pièces (`net2-512-s8`) | +13 [+3 ; +24] |
+| `v16-donnees-gen3` | `v31` | 19/12 | **réseau `net23-512-s8`**, entraîné aussi sur des parties plus récentes (gen 3) | +68 [+54 ; +82] |
+| `v17-nullmove-table` | `v32` | 20/12 | null move réduit selon l'avance, coup de la table gardé sur un échec bas | +33 [+20 ; +47] |
+| `v18-aspiration-iir` | `v33` | 21/12 | fenêtres d'aspiration et réduction sans coup de la table (IIR) | +30 [+14 ; +46] |
+| `v19-vitesse-pgo` | `v34` | 21/12 | grandes pages, LTO et PGO : +16 % de nœuds/s | recherche identique, pas de match |
+| `v20-temps-70` | `v35` | 21/12 | une nouvelle profondeur se lance jusqu'à 70 % du budget de temps, au lieu de 50 % | +20 [+5 ; +36] contre l'image `v33`, en 30+0.3 |
+| `v21-spsa-2` | `v36` | 21/12 | second réglage SPSA (8 constantes) | +21 [+7 ; +35] contre l'image `v33` |
+| `v22-memoire` | `v37` | 22/12 | table et historique gardés d'un coup à l'autre | +50 [+24 ; +76] |
+| `v23-tri-prises` | `v38` | 22/12 | prises perdantes essayées après les coups calmes | +8 [−4 ; +19] contre l'image `v36`, non confirmé |
+| `v24-lmr-racine` | `v39` | 22/12 | réduction des coups tardifs (LMR) aussi à la racine | +16 [+4 ; +28] |
+| `v25-livre-corrige` | `v40` | 23/12 | 50 coups du livre corrigés | non mesuré |
+| `v26-temps-ponder` | `v41` | 23/12 | plus de temps par coup quand le bot réfléchit sur le temps adverse | +5 [−5 ; +16] contre l'image `v39`, en 60+0.6, non confirmé |
+| `v27-spsa-3` (en production) | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
+
+- Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
+- « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
+- Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess ([comparaison](docs/decisions/2026-12-13-arene-contre-lichess.md)).
 
 ## Lancer en local
 
@@ -86,7 +114,7 @@ Registre dans `app/bots/__init__.py` :
 | `lichess` | moteur Python tel qu'il était déployé jusqu'à la v3 : c'est la pendule qui limite, à utiliser avec `--tc` |
 | `cpp` | moteur C++ de `engine/build` |
 | `cpp-dev` | moteur C++ de `engine/build-dev` (`make BUILD=build-dev`), la version en cours de test |
-| `cpp-dev-ponder` | le même, qui réfléchit sur le temps adverse |
+| `cpp-ponder`, `cpp-dev-ponder` | les deux mêmes, qui réfléchissent sur le temps adverse |
 
 Les bots `cpp*` n'ont pas de réseau par défaut : le donner avec `--eval-a` / `--eval-b`.
 
@@ -146,13 +174,13 @@ Pour revenir en arrière, refaire les étapes 3 à 5 avec l'image précédente.
 
 ### Mesurer un changement
 
-Un changement de la recherche ou du réseau se juge en arène, à temps égal, avec assez de parties pour que la marge d'erreur ait un sens (400 en général) :
+Un changement de la recherche ou du réseau se juge en arène, à temps égal, avec assez de parties pour que la marge d'erreur ait un sens. Un test séquentiel (`--sprt`) arrête le match dès que le résultat est clair, `--games` fixe le plafond :
 
 ```bash
 # cpp = engine/ au dernier commit, cpp-dev = engine/ de l'arbre de travail, même réseau des deux côtés
 bash tools/gcp_arena.sh -- --bot-a cpp-dev --bot-b cpp \
   --eval-a lichess-bot-service/net23-512-s8.bin --eval-b lichess-bot-service/net23-512-s8.bin \
-  --tc 10+0.1 --openings --games 400
+  --tc 10+0.1 --openings --sprt 0,10 --games 2000
 ```
 
 Le script crée une VM Spot, joue le match, rapatrie le journal dans `data/` et supprime la VM. Le résultat, bon ou mauvais, donne une fiche dans `docs/decisions/`.
@@ -187,8 +215,11 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 
 | Outil | Rôle |
 |---|---|
-| `arena` | match entre deux bots du registre : score, écart Elo avec sa marge à 95 %, probabilité que A soit plus fort. `--tc 60+1` (pendule), `--openings` (ouvertures variées, couleurs inversées), `--workers N` (parties en parallèle), `--eval-a/-b` (réseau `.bin` pour un bot `cpp*`, constantes réglées `.json` pour un bot Python), `--book-a/-b` (livre Polyglot) |
+| `arena` | match entre deux bots du registre : score, écart Elo avec sa marge à 95 %, probabilité que A soit plus fort. `--tc 60+1` (pendule), `--openings` (ouvertures variées, couleurs inversées), `--workers N` (parties en parallèle), `--sprt 0,10` (arrêt dès que le résultat est clair), `--eval-a/-b` (réseau `.bin` pour un bot `cpp*`, constantes réglées `.json` pour un bot Python), `--book-a/-b` (livre Polyglot) |
 | `gcp_arena.sh` | le même match sur une VM Spot GCP éphémère (8 cœurs, environ 0,10 $/h) |
+| `arena_queue` | plusieurs matchs à la suite sur une même machine |
+| `spsa` | réglage des constantes de recherche par SPSA, en parties jouées |
+| `bench_hash` | effet de la taille de la table de transposition |
 | `lichess_stats` | résultats réels sur Lichess, par version |
 | `scaling` | Elo gagné à chaque doublement du nombre de nœuds (moteur Python) |
 | `bench_nps` | nœuds/s et profondeur du moteur Python (pour le C++ : `engine/build/tool bench`) |
@@ -239,7 +270,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 ```
 engine/               moteur C++ (production)
 lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23-512-s8.bin
-  gcp/                construction (Cloud Build) et démarrage de la VM
+  gcp/                construction (Cloud Build), démarrage de la VM, arènes Lichess (arene.py)
 app/
   uci.py              pont UCI du moteur Python
   bots/

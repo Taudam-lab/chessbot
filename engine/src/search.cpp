@@ -27,8 +27,9 @@ namespace chess {
 
 namespace {
 
-// Constantes des elagages et de la LMR : valeurs du reglage SPSA du 10-12/12/2026
-// (tools/spsa.py, 6000 paires en 10+0.1 avec net2), reglables en options UCI.
+// Constantes des elagages, du null move et de la LMR : valeurs du reglage SPSA du
+// 23/12/2026 (tools/spsa.py, 5000 paires en 10+0.1 avec net23), reglables en options
+// UCI : +20 Elo [+5 ; +34] contre celles du 12/12, reglees avec net2 (618 parties, SPRT).
 // Singulieres, correction, aspiration, IIR et null move selon l'avance : second
 // reglage SPSA du 20-21/12/2026 (5000 paires, net23) : +21 Elo [+7 ; +35] contre
 // les valeurs precedentes (930 parties).
@@ -36,11 +37,11 @@ namespace {
 // Bornes stockees dans la table de transposition.
 enum Bound : std::uint8_t { EXACT = 0, LOWER = 1, UPPER = 2 };
 
-// Null move : reduction 3 + profondeur / 4 (mesure en arene : +52 Elo contre
-// une reduction fixe de 2 a partir de la profondeur 4).
+// Null move : reduction 3 + profondeur / 3 (en 3 + profondeur / 4, mesure en arene :
+// +52 Elo contre une reduction fixe de 2 a partir de la profondeur 4).
 int NULL_MOVE_MIN_DEPTH = 2;
-int NULL_MOVE_BASE_REDUCTION = 2;
-int NULL_MOVE_DEPTH_DIVISOR = 4;
+int NULL_MOVE_BASE_REDUCTION = 3;
+int NULL_MOVE_DEPTH_DIVISOR = 3;
 // Un demi-coup de reduction en plus par tranche de NULL_MOVE_EVAL_DIVISOR
 // centipions d'avance sur beta, 3 au plus (0 : desactive). Seul : +20 Elo
 // [+6 ; +34] contre la v31 (883 parties en 10+0.1).
@@ -56,25 +57,34 @@ int TT_EVAL = 0;
 int TT_KEEP_MOVE = 1;
 // Reverse futility jusqu'a la profondeur 6, marge de 80 par demi-coup (+135 Elo).
 int RFP_MAX_DEPTH = 6;
-int RFP_MARGIN = 71;
+int RFP_MARGIN = 67;
+// Centipions de marge en moins quand l'eval du camp au trait monte depuis son
+// coup precedent (0 : desactive). A 71 : -11 Elo [-26 ; +4], ecarte.
+int RFP_IMPROVING = 0;
 // Futility des coups calmes jusqu'a la profondeur 3, marge 80 + 100 par
 // demi-coup (+63 Elo). Ensemble, les trois : +199 Elo (VERSIONS.md).
-int FUTILITY_MAX_DEPTH = 4;
-int FUTILITY_BASE = 70;
-int FUTILITY_MARGIN = 99;
+int FUTILITY_MAX_DEPTH = 5;
+int FUTILITY_BASE = 61;
+int FUTILITY_MARGIN = 96;
 // Prises perdantes (echange statique, see_ge). Jusqu'a SEE_MAX_DEPTH, hors PV,
 // une prise sans echec qui perd plus de SEE_MARGIN par demi-coup n'est pas
 // cherchee (profondeur 0 : desactive). En quiescence, QS_SEE = 1 ignore toute
 // prise dont l'echange perd du materiel.
-int SEE_MAX_DEPTH = 4;
-int SEE_MARGIN = 100;
+int SEE_MAX_DEPTH = 5;
+int SEE_MARGIN = 107;
 int QS_SEE = 1;
+// Coups calmes perdants : meme regle que pour les prises, jusqu'a
+// QUIET_SEE_MAX_DEPTH (0 : desactive), au-dela de QUIET_SEE_MARGIN centipions
+// perdus par demi-coup. Seul, a 6 et 50 : +4 Elo [-5 ; +12] contre la v40 (2000
+// parties, sans verdict) ; retenu avec le reglage SPSA du 23/12.
+int QUIET_SEE_MAX_DEPTH = 6;
+int QUIET_SEE_MARGIN = 51;
 // SEE_ORDER = 1 : dans la recherche principale, une prise dont l'echange perd
 // plus de SEE_ORDER_MARGIN passe apres les coups calmes au lieu d'etre essayee
 // avant les killers (0 : desactive, toutes les prises d'abord).
 // Contre la v36 : +8 Elo [-4 ; +19] (1261 parties, match arrete sans verdict).
 int SEE_ORDER = 1;
-int SEE_ORDER_MARGIN = 50;
+int SEE_ORDER_MARGIN = 44;
 // Historique de continuation : nombre de coups precedents pris en compte
 // (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Desactive :
 // -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups.
@@ -161,7 +171,7 @@ constexpr int KILLER_SCORES[2] = {80000, 79000};
 constexpr int HISTORY_MAX = 16384;
 constexpr int HISTORY_BONUS_MAX = 1200;
 constexpr int MAX_QUIETS_TRACKED = 64;
-int DELTA_MARGIN = 236;
+int DELTA_MARGIN = 265;
 constexpr int CORRECTION_LIMIT = 1024;
 
 // Valeurs simplifiees pour le tri MVV-LVA, indexees par type de piece.
@@ -185,6 +195,15 @@ constexpr double NEXT_DEPTH_COST = 3.0;
 // Lichess que 49 % de sa limite souple en mediane ; 70 % : +20 Elo [+5 ; +36]
 // (629 parties en 30+0.3).
 int TIME_NEW_DEPTH_PCT = 70;
+// Quand on reflechit sur le temps adverse (en pourcentage, options UCI).
+// TIME_PONDER_CREDIT_PCT : part du temps deja reflechi avant le ponderhit que
+// compte la limite souple (100 : tout ; sur Lichess, un coup devine ne prenait
+// alors que 40 % de son budget sur la pendule).
+// TIME_PONDER_BONUS_PCT : budget en plus, paye par les coups devines (0 : aucun).
+// A 50 et 25 contre la v39, ponder des deux cotes en 60+0.6 : +5 Elo [-5 ; +16]
+// (1000 parties, sans verdict), pendule finale mediane 11 s au lieu de 30.
+int TIME_PONDER_CREDIT_PCT = 50;
+int TIME_PONDER_BONUS_PCT = 25;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;
 constexpr int SCORE_DROP_MARGIN = 25;
 constexpr double SCORE_DROP_SCALE = 100;
@@ -360,7 +379,8 @@ Move pick_move(const MoveList& list, int* scores) {
 
 }  // namespace
 
-SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove) {
+SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_ms, double movetime_ms, int fullmove,
+                       bool uses_ponder) {
     double soft = time_budget_ms, hard = time_budget_ms;
     if (movetime_ms >= 0) {
         soft = hard = std::min(time_budget_ms, movetime_ms);
@@ -368,6 +388,7 @@ SearchLimits plan_time(double time_budget_ms, double ms_left, double increment_m
         // Une part du temps restant (selon l'avancement de la partie), plus
         // l'essentiel de l'increment ; jamais plus de la moitie du temps restant.
         double spend = ms_left / moves_to_go(fullmove) + INCREMENT_SHARE * increment_ms;
+        if (uses_ponder) spend *= 1 + TIME_PONDER_BONUS_PCT / 100.0;
         hard = std::min(hard, std::max(std::min(spend * HARD_LIMIT_FACTOR, ms_left / 2), MIN_MOVE_MS));
         soft = std::min(std::max(spend, MIN_MOVE_MS), hard);
     }
@@ -426,12 +447,19 @@ double Searcher::hard_deadline() const {
     return ponder_search_ ? ponderhit_ms_ + hard_deadline_ms_ : hard_deadline_ms_;
 }
 
-// Prend acte d'un ponderhit. Si l'on a deja reflechi plus longtemps que la
+// Temps ecoule vu par la limite souple : la reflexion d'avant le ponderhit n'y
+// compte que pour TIME_PONDER_CREDIT_PCT.
+double Searcher::counted_ms() const {
+    const double pondered = ponder_search_ && ponderhit_ms_ > 0 ? ponderhit_ms_ : 0;
+    return elapsed_ms() - pondered * (1 - TIME_PONDER_CREDIT_PCT / 100.0);
+}
+
+// Prend acte d'un ponderhit. Si le temps deja compte depasse la
 // limite souple, le coup est pret : on arrete tout de suite.
 void Searcher::poll_ponderhit() {
     if (!ponder_search_ || ponderhit_ms_ >= 0 || pondering_) return;
     ponderhit_ms_ = elapsed_ms();
-    if (ponderhit_ms_ >= soft_deadline_ms_) ponder_stop_ = true;
+    if (ponderhit_ms_ * (TIME_PONDER_CREDIT_PCT / 100.0) >= soft_deadline_ms_) ponder_stop_ = true;
 }
 
 void Searcher::check_time() {
@@ -659,10 +687,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
         if (ponder_search_ && ponderhit_ms_ < 0) continue;
         double now = elapsed_ms();
         double target = std::min(soft_deadline * result.extension, hard_deadline());
-        if (now >= target) break;
+        double counted = counted_ms();
+        if (counted >= target) break;
         // Avec une pendule, ne pas lancer une profondeur qui finirait loin
         // apres le budget (avec movetime, on garde tout le temps impose).
-        if (soft_deadline < hard_deadline_ms_ && now >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
+        if (soft_deadline < hard_deadline_ms_ && counted >= target * (TIME_NEW_DEPTH_PCT / 100.0)) break;
         // Une profondeur que la limite dure couperait presque surement
         // brulerait du temps pour rien (seulement avec deux limites distinctes).
         if (soft_deadline < hard_deadline_ms_ && now + (now - iteration_started) * NEXT_DEPTH_COST > hard_deadline())
@@ -693,7 +722,7 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
     sort_moves(moves, scores);
 
     const bool in_check = pos_.in_check();
-    static_evals_[0] = LMR_LOG && !in_check ? corrected_eval() : -INFINITE_SCORE;
+    static_evals_[0] = (LMR_LOG || RFP_IMPROVING) && !in_check ? corrected_eval() : -INFINITE_SCORE;
 
     best_move = NO_MOVE;
     best_score = -INFINITE_SCORE;
@@ -794,10 +823,10 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         (tt_score > eval ? tt_lower : tt_upper))
         eval = tt_score;
 
-    // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant, le
-    // camp au trait resterait au-dessus de beta.
+    // Reverse futility : meme en perdant RFP_MARGIN par demi-coup restant (un peu
+    // moins si sa position s'ameliore), le camp au trait resterait au-dessus de beta.
     if (!pv && !in_check && excluded == NO_MOVE && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD &&
-        eval - RFP_MARGIN * depth >= beta)
+        eval - RFP_MARGIN * depth + (improving ? RFP_IMPROVING : 0) >= beta)
         return eval;
 
     // Null move : on cede le trait. Hors PV, interdit en echec, inutile si
@@ -864,6 +893,15 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
 
         const int moved = moved_index(m);
         const bool quiet = !capture && !is_promotion(m);
+        // Futility : pres des feuilles, hors PV, un coup calme sans echec ne
+        // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
+        // Seulement apres un premier coup cherche, et si on n'est pas mate.
+        const bool prunable = quiet && !pv && !in_check && legal_count > 0 && best_score > -MATE_THRESHOLD;
+        const bool futile = prunable && depth <= FUTILITY_MAX_DEPTH &&
+                            static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha;
+        // Coup calme perdant : l'echange sur sa case d'arrivee coute du materiel.
+        const bool losing_quiet = prunable && !futile && depth <= QUIET_SEE_MAX_DEPTH &&
+                                  !see_ge(pos_, m, -QUIET_SEE_MARGIN * depth);
         const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
         pos_.make_move(m);
         prefetch_tt();
@@ -874,11 +912,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         const int index = legal_count++;
         const bool gives_check = pos_.in_check();
 
-        // Futility : pres des feuilles, hors PV, un coup calme sans echec ne
-        // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
-        // Seulement apres un premier coup cherche, et si on n'est pas mate.
-        if (!pv && !in_check && quiet && !gives_check && index > 0 && best_score > -MATE_THRESHOLD &&
-            depth <= FUTILITY_MAX_DEPTH && static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) {
+        // Un coup calme qui donne echec reste cherche.
+        if ((futile || losing_quiet) && !gives_check) {
             pos_.unmake_move(m);
             continue;
         }
@@ -1054,6 +1089,9 @@ const std::vector<TuneParam>& tune_params() {
         {"FUTILITY_MAX_DEPTH", &FUTILITY_MAX_DEPTH, 1, 8},
         {"FUTILITY_BASE", &FUTILITY_BASE, 0, 400},
         {"FUTILITY_MARGIN", &FUTILITY_MARGIN, 10, 400},
+        {"RFP_IMPROVING", &RFP_IMPROVING, 0, 200},
+        {"QUIET_SEE_MAX_DEPTH", &QUIET_SEE_MAX_DEPTH, 0, 12},
+        {"QUIET_SEE_MARGIN", &QUIET_SEE_MARGIN, 0, 400},
         {"SEE_MAX_DEPTH", &SEE_MAX_DEPTH, 0, 12},
         {"SEE_MARGIN", &SEE_MARGIN, 0, 400},
         {"QS_SEE", &QS_SEE, 0, 1},
@@ -1088,6 +1126,8 @@ const std::vector<TuneParam>& tune_params() {
         {"TIME_MTG_OPENING", &TIME_MTG_OPENING, 5, 100},
         {"TIME_MTG_LATE", &TIME_MTG_LATE, 5, 100},
         {"TIME_NEW_DEPTH_PCT", &TIME_NEW_DEPTH_PCT, 10, 100},
+        {"TIME_PONDER_CREDIT_PCT", &TIME_PONDER_CREDIT_PCT, 0, 100},
+        {"TIME_PONDER_BONUS_PCT", &TIME_PONDER_BONUS_PCT, 0, 200},
     };
     return params;
 }

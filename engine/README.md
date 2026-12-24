@@ -7,11 +7,12 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
 
 - **Generation des coups** : bitboards, « magic bitboards » pour les pieces
   glissantes, hachage Zobrist incremental. Validee par perft.
-- **Recherche** : approfondissement iteratif, PVS, table de transposition,
-  reverse futility, futility, null move adaptatif, LMR, extension d'echec,
-  killers, historique, quiescence avec delta pruning, gestion du temps a deux
-  limites, ponder. Un seul thread de recherche. Les mesures de chaque elagage
-  sont dans `VERSIONS.md`.
+- **Recherche** : approfondissement iteratif, fenetres d'aspiration, PVS, table de
+  transposition gardee entre les coups, reverse futility, futility, null move
+  adaptatif, echange statique, LMR, IIR, extensions d'echec et singulieres,
+  killers, historique, correction de l'eval statique, quiescence avec delta
+  pruning, gestion du temps a deux limites, ponder. Un seul thread de recherche.
+  Les mesures de chaque elagage sont dans `VERSIONS.md`.
 - **Evaluation NNUE** : reseau `768 -> Hx2 -> B` (SCReLU, entiers 16 bits), B = 1 ou
   une sortie par tranche de nombre de pieces, H = 256
   ou 512, lu dans l'en-tete du fichier. Le reseau en production est
@@ -26,7 +27,7 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
 | Option | Defaut | Role |
 |---|---|---|
 | `EvalFile` | vide | reseau NNUE a charger ; en cas d'echec, le moteur le dit sur stderr et garde l'evaluation precedente |
-| `Hash` | 16 | table de transposition, en Mo ; videe a chaque coup |
+| `Hash` | 16 | table de transposition, en Mo ; gardee d'un coup a l'autre, videe a chaque nouvelle partie |
 | `Ponder` | false | declaree pour l'interface ; c'est `go ponder` / `ponderhit` qui commande la reflexion |
 
 ## Compiler

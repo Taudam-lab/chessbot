@@ -12,7 +12,7 @@
 # Format des lignes (une position par ligne, cf. engine/src/datagen_main.cpp) :
 #   <FEN> | <score des Blancs en cp> | <resultat des Blancs : 1.0 / 0.5 / 0.0>
 #
-# Quota du projet : 32 vCPU toutes regions confondues, dont 2 pour la VM du bot.
+# Quota du projet : 64 vCPU toutes regions confondues, dont 1 pour la VM du bot.
 #
 # Garde-fous de cout : la VM est supprimee a la fin du script (meme sur erreur
 # ou Ctrl+C), et GCP la supprime de toute facon apres --hours + 1 h.
@@ -37,6 +37,7 @@
 #                         -- --net data/nnue/net1.bin
 #   --bucket gs://B/P     depose aussi chaque tranche finie dans ce bucket GCS, depuis
 #                         la VM : les donnees ne dependent plus du portable (veille).
+#                         Le journal de datagen de chaque tranche (.log) y va aussi.
 #                         Demande --service-account, avec le droit d'ecrire dans B.
 #   --service-account SA  compte de service de la VM (sinon : aucun)
 #   --no-fetch            ne pas rapatrier les tranches sur le portable (avec --bucket)
@@ -169,10 +170,14 @@ worker() {
     (( left >= 1 )) || break
     minutes=\$(( left < $CHUNK_MINUTES ? left : $CHUNK_MINUTES ))
     file=chunks/w\${i}_c\${k}.txt
-    engine/build/datagen --out "\$file" --minutes "\$minutes" --seed \$(( $SEED_BASE + i * 1000 + k ))$QUOTED_ARGS 2>> chunks/w\$i.log
+    engine/build/datagen --out "\$file" --minutes "\$minutes" --seed \$(( $SEED_BASE + i * 1000 + k ))$QUOTED_ARGS 2> "\${file%.txt}.log"
     wc -l < "\$file" >> chunks/counts
     zstd -q --rm "\$file"
-    [[ -z "$BUCKET" ]] || upload "\$file.zst" || echo "envoi de \$file.zst vers $BUCKET echoue" >> chunks/upload.log
+    if [[ -n "$BUCKET" ]]; then
+      upload "\$file.zst" || echo "envoi de \$file.zst vers $BUCKET echoue" >> chunks/upload.log
+      # Journal de la tranche (parties gardees, jetees, resultats).
+      upload "\${file%.txt}.log" || echo "envoi du journal de \$file echoue" >> chunks/upload.log
+    fi
     k=\$((k + 1))
   done
 }
