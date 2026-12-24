@@ -233,6 +233,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 | `datagen_openings` | extrait de parties réelles des positions de départ pour `datagen --openings` |
 | `train_nnue768` | entraîne le réseau (PyTorch) et l'exporte au format du moteur |
 | `gcp_train.sh` | le même entraînement sur une VM Spot avec GPU L4, données lues dans GCS |
+| `sort_neurons` | range les neurones d'un réseau à couches pour que le moteur en calcule moins (mêmes scores) |
 
 **Livre d'ouvertures**
 

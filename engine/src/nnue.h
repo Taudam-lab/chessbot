@@ -18,6 +18,8 @@
 //     i + H/2 borne ;
 //   - 16 neurones, dont on garde clamp(x, 0, 1) et min(x^2, 1), soit 32 valeurs ;
 //   - 32 neurones, clamp(x, 0, 1), puis le score.
+// Les entrees nulles sont sautees par groupes de 4 : `tools/sort_neurons.py` range
+// les neurones pour qu'il y en ait le plus possible, sans changer la fonction.
 // Tout est calcule en entiers : meme score avec tout compilateur, et que
 // l'export Python (`--check`).
 //

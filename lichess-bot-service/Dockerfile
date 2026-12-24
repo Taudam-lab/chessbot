@@ -16,7 +16,7 @@ RUN apt-get update \
 # avec le reseau de production) : meme recherche, +16 % de n/s sur la t2d du bot
 # avec les grandes pages de la table (21/12/2026, docs/decisions/).
 COPY engine/ /engine/
-COPY lichess-bot-service/net23l-512-s8.bin /engine/net.bin
+COPY lichess-bot-service/net23l-512-s8-tri.bin /engine/net.bin
 RUN make -C /engine clean \
     && make -C /engine pgo PGO_NET=/engine/net.bin \
         CXXFLAGS="-O3 -std=c++14 -march=x86-64-v3 -flto=auto -Wall -Wextra" \
@@ -53,9 +53,9 @@ COPY --from=engine /engine/build/taudambot /lichess-bot/engines/taudambot
 
 COPY lichess-bot-service/config.yml /lichess-bot/config.yml
 COPY lichess-bot-service/book.bin /lichess-bot/engines/book.bin
-# Reseau NNUE (data/nnue/net23l-512-s8.bin, 768 -> 512x2 -> 16 -> 32 -> 1 par tranche de pieces, donnees gen 2 + gen 3,
-# cf. VERSIONS.md), charge par l'option UCI
+# Reseau NNUE (data/nnue/net23l-512-s8-tri.bin, 768 -> 512x2 -> 16 -> 32 -> 1 par tranche de pieces, donnees gen 2 + gen 3,
+# neurones ranges par tools/sort_neurons.py, cf. VERSIONS.md), charge par l'option UCI
 # EvalFile de config.yml.
-COPY lichess-bot-service/net23l-512-s8.bin /lichess-bot/engines/net23l-512-s8.bin
+COPY lichess-bot-service/net23l-512-s8-tri.bin /lichess-bot/engines/net23l-512-s8-tri.bin
 
 CMD ["python3", "lichess-bot.py"]
