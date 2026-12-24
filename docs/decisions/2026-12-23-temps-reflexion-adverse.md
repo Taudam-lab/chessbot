@@ -1,8 +1,8 @@
-# Plus de temps avec la réflexion sur le temps adverse : déployé (v41), +9 Elo [−3 ; +21] à 746 parties
+# Plus de temps avec la réflexion sur le temps adverse : déployé (v41), +5 Elo [−5 ; +16] sur 1 000 parties
 
 - **Date** : 23/12/2026 (match lancé à 11:10 UTC, déploiement à 19:30 UTC)
 - **Type** : Décision + résultat
-- **Statut** : En test (déployée avant la fin du match)
+- **Statut** : Non concluante (déployée avant la fin du match, terminé sans verdict)
 - **Branche / commit** : `temps-reflexion` @ `2cf5bf3`, fusionnée dans `nnue` ; match joué avec `9aebf0e`
 - **Version concernée** : `v26-temps-ponder` / image `v41` (référence du match : moteur de l'image `v39`)
 
@@ -23,6 +23,14 @@ budget : tout le temps réfléchi chez l'adversaire est compté, donc la répons
 SPRT [0 ; 10] : LLR +0,73 après 350 paires. 0 défaite au temps. Pendule finale médiane (418 parties) : 11,4 s contre
 29,7 s pour la `v39`. Déployé pendant le match, à la demande de l'utilisateur.
 
+## Suite (23/12/2026) : fin du match, sans verdict
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| 50 / 25 vs v39, ponder des deux côtés | 60+0.6 | 1 000 (plafond) | 50,7 % (125 V / 765 N / 110 D) | +5 [−5 ; +16] |
+
+SPRT [0 ; 10] : LLR +0,08 à 500 paires, aucune conclusion. 0 défaite au temps. Le +9 vu à 746 parties a baissé.
+
 ## Lecture honnête
 
 - Gain non confirmé : l'intervalle contient 0. Ce qui est établi, c'est que le bot utilise bien plus son temps.
@@ -31,8 +39,8 @@ SPRT [0 ; 10] : LLR +0,73 après 350 paires. 0 défaite au temps. Pendule finale
 
 ## Conséquences et suite
 
-Retour arrière : image `v40`. Compléter cette fiche avec le score final, puis relever la pendule en fin de partie sur Lichess.
-Piste si le gain ne se confirme pas : garder 50 % sans le budget en plus.
+Retour arrière : image `v40`. Reste à relever la pendule en fin de partie sur Lichess.
+Piste, le gain n'étant pas confirmé : garder 50 % sans le budget en plus.
 
 ## Liens
 

@@ -200,8 +200,8 @@ int TIME_NEW_DEPTH_PCT = 70;
 // compte la limite souple (100 : tout ; sur Lichess, un coup devine ne prenait
 // alors que 40 % de son budget sur la pendule).
 // TIME_PONDER_BONUS_PCT : budget en plus, paye par les coups devines (0 : aucun).
-// A 50 et 25 contre la v39, ponder des deux cotes en 60+0.6 : +9 Elo [-3 ; +21]
-// a 746 parties (match en cours), pendule finale mediane 11 s au lieu de 30.
+// A 50 et 25 contre la v39, ponder des deux cotes en 60+0.6 : +5 Elo [-5 ; +16]
+// (1000 parties, sans verdict), pendule finale mediane 11 s au lieu de 30.
 int TIME_PONDER_CREDIT_PCT = 50;
 int TIME_PONDER_BONUS_PCT = 25;
 constexpr double BEST_MOVE_CHANGE_WEIGHT = 0.5;

@@ -3,7 +3,7 @@
 Historique des versions du bot Lichess **Taudambot** (compte BOT sur lichess.org), de ce qui a changé
 entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horaires sont en UTC.
 
-État au **22/12/2026**.
+État au **24/12/2026**.
 
 ## Résumé
 
@@ -39,7 +39,7 @@ entre elles, de ce qu'on a mesuré et de ce qui reste à prouver. Tous les horai
 | `v23-tri-prises` | 22/12/2026 (image `v38`, en ligne 10:19 UTC) | Prises dont l'échange perd plus de 50 centipions essayées après les coups calmes, par-dessus la `v22-memoire`. Déployé pendant le match contre la `v36` (10+0.1, sans ponder) : +22 [+4 ; +41] Elo à 499 parties, puis +8 [−4 ; +19] à 1 261, match arrêté sans verdict : gain non confirmé. Pas de match contre la `v37` | – | – |
 | `v24-lmr-racine` | 22/12/2026 (image `v39`, en ligne 14:51 UTC) | Les coups calmes tardifs sont réduits (LMR) aussi à la racine, par-dessus la `v23-tri-prises`. +16 [+4 ; +28] Elo en arène contre le moteur de la `v38` en 10+0.1, sans ponder (1 105 parties, SPRT accepté) ; gain sans doute un peu surestimé (arrêt sur verdict) | – | – |
 | `v25-livre-corrige` | 23/12/2026 (image `v40`, en ligne 11:16 UTC) | Livre corrigé, même moteur que la `v24-lmr-racine` : 50 coups qui perdaient 20 centipions ou plus selon les évaluations Stockfish publiques de Lichess sont remplacés. Aucun match ; gain attendu très faible (fautes rencontrées dans environ 5 % des parties) | – | – |
-| `v26-temps-ponder` | 23/12/2026 (image `v41`, en ligne 19:30 UTC) | Plus de temps quand le bot réfléchit sur le temps adverse, par-dessus la `v25-livre-corrige` : le temps réfléchi avant le coup adverse ne compte que pour moitié, budget +25 %. Déployé pendant le match contre le moteur de la `v39` (60+0.6, ponder des deux côtés) : +9 [−3 ; +21] Elo à 746 parties, gain non confirmé ; pendule finale médiane 11 s au lieu de 30 | – | – |
+| `v26-temps-ponder` | 23/12/2026 (image `v41`, en ligne 19:30 UTC) | Plus de temps quand le bot réfléchit sur le temps adverse, par-dessus la `v25-livre-corrige` : le temps réfléchi avant le coup adverse ne compte que pour moitié, budget +25 %. Déployé pendant le match contre le moteur de la `v39` (60+0.6, ponder des deux côtés) : +9 [−3 ; +21] Elo à 746 parties, puis +5 [−5 ; +16] à la fin du match (1 000 parties, SPRT sans verdict) : gain non confirmé ; pendule finale médiane 11 s au lieu de 30 | – | – |
 | `v27-spsa-3` | 23/12/2026 (image `v42`, en ligne 22:38 UTC) | Réglage SPSA de 16 constantes de recherche avec `net23`, par-dessus la `v26-temps-ponder` : null move plus fort (3 + profondeur/3), marges de reverse futility, de futility et d'échange statique, élagage des coups calmes perdants jusqu'à la profondeur 6. +20 [+5 ; +34] Elo en arène contre le moteur de la `v40` en 10+0.1, sans ponder (618 parties, SPRT accepté) ; gain sans doute un peu surestimé (arrêt sur verdict), pas de match direct contre la `v41` | – | – |
 
 **Lecture honnête : il est trop tôt pour conclure sur la v2.** Six parties donnent un intervalle de confiance à
