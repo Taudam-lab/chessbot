@@ -237,6 +237,52 @@ bool Position::is_attacked(int sq, Color by) const {
     return false;
 }
 
+Bitboard Position::blockers(Color c) const {
+    const int k = king_square(c);
+    const Color by = ~c;
+    const Bitboard occ = occupied();
+    const Bitboard diag = pieces_[by][BISHOP] | pieces_[by][QUEEN], line = pieces_[by][ROOK] | pieces_[by][QUEEN];
+    Bitboard result = 0;
+    const Bitboard near_d = bishop_attacks(k, occ) & occ, near_l = rook_attacks(k, occ) & occ;
+    Bitboard snipers = bishop_attacks(k, occ ^ near_d) & diag & ~near_d;
+    while (snipers) result |= bishop_attacks(pop_lsb(snipers), occ) & near_d;
+    snipers = rook_attacks(k, occ ^ near_l) & line & ~near_l;
+    while (snipers) result |= rook_attacks(pop_lsb(snipers), occ) & near_l;
+    return result;
+}
+
+bool Position::quick_legal(Move m, Bitboard own) const {
+    const int from = move_from(m), to = move_to(m);
+    const Color by = ~side_;
+    const Bitboard diag = pieces_[by][BISHOP] | pieces_[by][QUEEN], line = pieces_[by][ROOK] | pieces_[by][QUEEN];
+    const Bitboard occ = (occupied() ^ square_bb(from)) | square_bb(to), alive = ~square_bb(to);
+    if (type_of(board_[from]) == KING) {
+        return !(PAWN_ATTACKS[side_][to] & pieces_[by][PAWN]) && !(KNIGHT_ATTACKS[to] & pieces_[by][KNIGHT]) &&
+               !(KING_ATTACKS[to] & pieces_[by][KING]) && !(bishop_attacks(to, occ) & diag) &&
+               !(rook_attacks(to, occ) & line);
+    }
+    if (!(own & square_bb(from))) return true;
+    const int k = king_square(side_);
+    return !(bishop_attacks(k, occ) & diag & alive) && !(rook_attacks(k, occ) & line & alive);
+}
+
+bool Position::quick_check(Move m, Bitboard their) const {
+    const int from = move_from(m), to = move_to(m), k = king_square(~side_);
+    const Bitboard occ = (occupied() ^ square_bb(from)) | square_bb(to), king = square_bb(k);
+    switch (type_of(board_[from])) {
+        case PAWN: if (PAWN_ATTACKS[side_][to] & king) return true; break;
+        case KNIGHT: if (KNIGHT_ATTACKS[to] & king) return true; break;
+        case BISHOP: if (bishop_attacks(to, occ) & king) return true; break;
+        case ROOK: if (rook_attacks(to, occ) & king) return true; break;
+        case QUEEN: if (queen_attacks(to, occ) & king) return true; break;
+        case KING: break;
+    }
+    if (!(their & square_bb(from))) return false;
+    const Bitboard gone = ~square_bb(from);
+    const Bitboard diag = pieces_[side_][BISHOP] | pieces_[side_][QUEEN], line = pieces_[side_][ROOK] | pieces_[side_][QUEEN];
+    return (bishop_attacks(k, occ) & diag & gone) || (rook_attacks(k, occ) & line & gone);
+}
+
 void Position::make_move(Move m) {
     const Zobrist& z = zobrist();
     history_.push_back(Undo{NO_PIECE, castling_, en_passant_, halfmove_clock_, key_});

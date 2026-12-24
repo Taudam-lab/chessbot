@@ -364,16 +364,21 @@ void sort_moves(MoveList& list, const int* scores) {
 // premier genere, soit l'ordre exact de `sort_moves`. La plupart des noeuds
 // coupent des les premiers coups : trier toute la liste y serait du temps perdu
 // (+10 % de n/s). Le score du coup choisi est ecrase pour ne plus le reprendre.
+//
+// Score et rang tiennent dans un seul entier (score * 256 + 255 - rang) : le
+// maximum se calcule sans branchement, et le compilateur le vectorise. Les
+// scores restent sous 2^22 en valeur absolue, une liste a au plus 256 coups.
+constexpr int USED_SCORE = -4000000;  // coup deja pris : sous tout autre score
 int best_index(const MoveList& list, const int* scores) {
-    int best = 0;
-    for (int i = 1; i < list.size; ++i)
-        if (scores[i] > scores[best]) best = i;
-    return best;
+    int best = std::numeric_limits<int>::min();
+    const int n = list.size;
+    for (int i = 0; i < n; ++i) best = std::max(best, scores[i] * 256 + (255 - i));
+    return 255 - (best & 255);
 }
 
 Move pick_move(const MoveList& list, int* scores) {
     const int best = best_index(list, scores);
-    scores[best] = std::numeric_limits<int>::min();
+    scores[best] = USED_SCORE;
     return list.moves[best];
 }
 
@@ -856,18 +861,23 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     // Coups calmes cherches sans coupure : penalises si un autre coup coupe.
     Move quiets_tried[MAX_QUIETS_TRACKED];
     int quiet_count = 0;
+    // Pieces qui masquent chaque roi, calculees au premier coup elague du noeud.
+    bool blockers_known = false;
+    Bitboard own_blockers = 0, their_blockers = 0;
     for (int i = 0; i < moves.size; ++i) {
         // L'echange n'est calcule que pour une prise sur le point d'etre essayee :
         // un noeud qui coupe avant ne paie rien. Perdante, elle est reclassee.
+        int next = best_index(moves, scores);
         while (SEE_ORDER) {
-            const int next = best_index(moves, scores);
             const Move c = moves.moves[next];
             if (!is_capture(c) || scores[next] < 0 || scores[next] == TT_MOVE_SCORE ||
                 see_ge(pos_, c, -SEE_ORDER_MARGIN))
                 break;
             scores[next] = LOSING_CAPTURE_SCORE + capture_score(c);
+            next = best_index(moves, scores);
         }
-        Move m = pick_move(moves, scores);
+        Move m = moves.moves[next];
+        scores[next] = USED_SCORE;
         if (m == excluded) continue;
         const bool capture = is_capture(m);
         // A calculer avant de jouer le coup.
@@ -903,6 +913,21 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         const bool losing_quiet = prunable && !futile && depth <= QUIET_SEE_MAX_DEPTH &&
                                   !see_ge(pos_, m, -QUIET_SEE_MARGIN * depth);
         const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
+        // Coup a elaguer : legalite et echec se testent sans le jouer. S'il donne
+        // echec, il suit le chemin normal ci-dessous et reste cherche.
+        if ((futile || losing_quiet || (losing_capture && best_score > -MATE_THRESHOLD)) && !is_promotion(m) &&
+            !is_castling(m) && move_flag(m) != EN_PASSANT) {
+            if (!blockers_known) {
+                own_blockers = pos_.blockers(pos_.side_to_move());
+                their_blockers = pos_.blockers(~pos_.side_to_move());
+                blockers_known = true;
+            }
+            if (!pos_.quick_legal(m, own_blockers)) continue;
+            if (!pos_.quick_check(m, their_blockers)) {
+                ++legal_count;
+                continue;
+            }
+        }
         pos_.make_move(m);
         prefetch_tt();
         if (!pos_.was_legal()) {
