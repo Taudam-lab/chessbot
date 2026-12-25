@@ -34,6 +34,8 @@
 #   --accelerator SPEC    pour une machine sans GPU integre, ex. type=nvidia-tesla-t4,count=1
 #   --zone ZONE           (defaut : europe-west1-b)
 #   --hours H             duree maximale de la VM (defaut : 8), en heures ou 8h30m
+#   --disk GO             disque de la VM (defaut : 200) : compter 85 Go par milliard de positions,
+#                         .zst et .npz compris, plus l'image systeme
 #   --service-account SA  (defaut : chessbot-datagen@taudambot-chess.iam.gserviceaccount.com)
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
 #   --detach              lancer puis rendre la main (le portable peut s'eteindre)
@@ -46,6 +48,7 @@ ZONE=europe-west1-b
 MACHINE=g2-standard-16
 ACCELERATOR=
 HOURS=8
+DISK=200
 DATA=()
 SERVICE_ACCOUNT=chessbot-datagen@taudambot-chess.iam.gserviceaccount.com
 IMAGE_FAMILY=pytorch-2-9-cu129-ubuntu-2204-nvidia-580
@@ -66,6 +69,7 @@ while [[ $# -gt 0 ]]; do
     --accelerator) ACCELERATOR=$2; shift 2 ;;
     --zone) ZONE=$2; shift 2 ;;
     --hours) HOURS=$2; shift 2 ;;
+    --disk) DISK=$2; shift 2 ;;
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --detach) DETACH=1; shift ;;
@@ -84,6 +88,8 @@ for d in "${DATA[@]}"; do
 done
 [[ $HOURS =~ ^[1-9][0-9]*$ ]] && HOURS=${HOURS}h
 [[ $HOURS =~ ^[1-9][0-9]*h([0-9]+m)?$ ]] || { echo "--hours : 8 ou 8h30m attendu" >&2; exit 2; }
+
+[[ $DISK =~ ^[1-9][0-9]*$ ]] || { echo "--disk : nombre de Go attendu" >&2; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
@@ -174,7 +180,7 @@ done
 echo \$code > ~/train.exit
 EOF
 
-echo "VM Spot $NAME : $MACHINE${ACCELERATOR:+ + $ACCELERATOR}, zone $ZONE, projet $PROJECT (supprimee au plus tard apres $HOURS)"
+echo "VM Spot $NAME : $MACHINE${ACCELERATOR:+ + $ACCELERATOR}, disque $DISK Go, zone $ZONE, projet $PROJECT (supprimee au plus tard apres $HOURS)"
 echo "Donnees : ${DATA[*]}  ->  reseaux : $NETS/ et data/nnue/$NET*.bin"
 echo "train_nnue768 :${QUOTED_ARGS:- (options par defaut)} --device cuda"
 if [[ $DRY_RUN -eq 1 ]]; then
@@ -214,7 +220,7 @@ gc compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" ${A
   --maintenance-policy=TERMINATE --provisioning-model=SPOT --instance-termination-action=DELETE \
   --max-run-duration="$HOURS" \
   --image-family="$IMAGE_FAMILY" --image-project=deeplearning-platform-release \
-  --boot-disk-size=200GB --boot-disk-type=pd-ssd --metadata=install-nvidia-driver=True \
+  --boot-disk-size="${DISK}GB" --boot-disk-type=pd-ssd --metadata=install-nvidia-driver=True \
   --service-account="$SERVICE_ACCOUNT" --scopes=storage-rw --labels=purpose=train >/dev/null
 CREATED=1
 echo "VM creee, attente de SSH..."

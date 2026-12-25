@@ -75,9 +75,9 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v24-lmr-racine` | `v39` | 22/12 | réduction des coups tardifs (LMR) aussi à la racine | +16 [+4 ; +28] |
 | `v25-livre-corrige` | `v40` | 23/12 | 50 coups du livre corrigés | non mesuré |
 | `v26-temps-ponder` | `v41` | 23/12 | plus de temps par coup quand le bot réfléchit sur le temps adverse | +5 [−5 ; +16] contre l'image `v39`, en 60+0.6, non confirmé |
-| `v29-net23l` (en production) | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
-| `v28-vitesse-2` | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
 | `v27-spsa-3` | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
+| `v28-vitesse-2` | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
+| `v29-net23l` (en production) | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
