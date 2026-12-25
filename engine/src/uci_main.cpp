@@ -43,6 +43,12 @@
 
 using namespace chess;
 
+#if defined(EMBEDDED_NET)
+// Contenu du reseau integre (embedded_net.S).
+extern "C" const unsigned char taudambot_embedded_net[];
+extern "C" const unsigned char taudambot_embedded_net_end[];
+#endif
+
 namespace {
 
 const char* ENGINE_NAME = "Taudambot";
@@ -50,6 +56,25 @@ const char* ENGINE_AUTHOR = "Montaigne";
 // Plafond de reflexion sans pendule, en ms (bot « lichess » du registre).
 constexpr double TIME_BUDGET_MS = 120000;
 constexpr int DEFAULT_HASH_MB = 16;
+// Valeur par defaut d'EvalFile. Beaucoup d'interfaces renvoient telle quelle la
+// valeur par defaut de chaque option : elle doit laisser le reseau integre.
+#if defined(EMBEDDED_NET)
+const char* DEFAULT_EVAL_FILE = "<internal>";
+constexpr bool HAS_EMBEDDED_NET = true;
+#else
+const char* DEFAULT_EVAL_FILE = "<empty>";
+constexpr bool HAS_EMBEDDED_NET = false;
+#endif
+
+// Charge le reseau integre ; faux si l'executable n'en contient pas.
+bool load_embedded_net(std::string& error) {
+#if defined(EMBEDDED_NET)
+    return nnue::load(taudambot_embedded_net, std::size_t(taudambot_embedded_net_end - taudambot_embedded_net), error);
+#else
+    error = "pas de reseau integre";
+    return false;
+#endif
+}
 
 // Thread minimal. Le MinGW de developpement (modele de threads win32) ne
 // fournit pas std::thread : on passe alors par l'API Windows.
@@ -148,7 +173,7 @@ public:
                 send(std::string("id name ") + ENGINE_NAME);
                 send(std::string("id author ") + ENGINE_AUTHOR);
                 send("option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024");
-                send("option name EvalFile type string default <empty>");
+                send(std::string("option name EvalFile type string default ") + DEFAULT_EVAL_FILE);
                 // Annonce pour les interfaces : la reflexion sur le temps
                 // adverse se decide par `go ponder`, l'option ne change rien.
                 send("option name Ponder type check default false");
@@ -209,16 +234,19 @@ private:
         } else if (!value.empty() && set_tune_param(name, std::atoi(value.c_str()))) {
             return;
         } else if (name == "EvalFile") {
-            // Reseau NNUE ; vide (ou <empty>) : evaluation classique.
-            if (value.empty() || value == "<empty>") {
+            // Fichier d'un reseau NNUE ; vide, <empty> ou <internal> : le
+            // reseau integre (sans lui, l'evaluation classique) ; <classical> :
+            // l'evaluation classique.
+            const bool internal = value.empty() || value == "<empty>" || value == "<internal>";
+            if (value == "<classical>" || (internal && !HAS_EMBEDDED_NET)) {
                 nnue::set_enabled(false);
                 log_line("evaluation classique");
                 return;
             }
             std::string error;
-            if (nnue::load(value, error)) {
+            if (internal ? load_embedded_net(error) : nnue::load(value, error)) {
                 nnue::set_enabled(true);
-                log_line("reseau NNUE charge : " + value);
+                log_line("reseau NNUE charge : " + (internal ? std::string("integre") : value));
             } else {
                 log_line("reseau NNUE refuse (" + error + "), evaluation inchangee");
                 send("info string reseau NNUE refuse : " + error);
@@ -389,9 +417,9 @@ private:
 };
 
 // `taudambot bench [profondeur] [reseau]` : recherche a profondeur fixe sur
-// quelques positions, graine fixe. Le total de noeuds sert de signature (il ne
-// change que si la recherche change) ; la compilation guidee par profil
-// (`make pgo`) s'entraine sur cette commande.
+// quelques positions, graine fixe, avec le reseau integre par defaut. Le total
+// de noeuds sert de signature (il ne change que si la recherche change) ; la
+// compilation guidee par profil (`make pgo`) s'entraine sur cette commande.
 int run_bench(int depth, const char* network) {
     if (network) {
         std::string error;
@@ -433,6 +461,9 @@ int run_bench(int depth, const char* network) {
 int main(int argc, char** argv) {
     init_bitboards();
     init_eval();
+    // Avant de creer le moteur : sa position initiale calcule l'accumulateur.
+    std::string error;
+    if (HAS_EMBEDDED_NET && !load_embedded_net(error)) log_line("reseau integre refuse : " + error);
     if (argc > 1 && std::string(argv[1]) == "bench")
         return run_bench(argc > 2 ? std::atoi(argv[2]) : 13, argc > 3 ? argv[3] : nullptr);
     Engine engine;

@@ -101,7 +101,7 @@ cd engine && make && cd ..
 python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net23-512-s8.bin --bot-b hard --games 10
 ```
 
-`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net23-512-s8.bin`.
+`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, sans réglage : il contient le réseau de production. `EvalFile` permet d'en charger un autre.
 
 ### Les bots de l'arène
 
@@ -118,7 +118,7 @@ Registre dans `app/bots/__init__.py` :
 | `cpp-dev` | moteur C++ de `engine/build-dev` (`make BUILD=build-dev`), la version en cours de test |
 | `cpp-ponder`, `cpp-dev-ponder` | les deux mêmes, qui réfléchissent sur le temps adverse |
 
-Les bots `cpp*` n'ont pas de réseau par défaut : le donner avec `--eval-a` / `--eval-b`.
+Les bots `cpp*` jouent avec le réseau intégré à leur exécutable, s'il y en a un ; `--eval-a` / `--eval-b` en imposent un autre. À préciser toujours pour un match : un moteur compilé sans `lichess-bot-service/` (VM de `gcp_arena.sh`) ou avant le 25/12/2026 n'en contient pas.
 
 ## Jouer sur Lichess
 

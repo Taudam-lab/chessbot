@@ -345,13 +345,24 @@ int evaluate_layers(const Accumulator& acc, Color side_to_move, int bucket) {
 }
 #endif
 
+// Octets d'un reseau restant a lire.
+struct Reader {
+    const unsigned char* data;
+    std::size_t left;
+};
+
 template <typename T>
-bool read_array(std::FILE* f, T* data, std::size_t count) {
-    return std::fread(data, sizeof(T), count, f) == count;
+bool read_array(Reader& in, T* data, std::size_t count) {
+    const std::size_t bytes = count * sizeof(T);
+    if (in.left < bytes) return false;
+    std::memcpy(data, in.data, bytes);
+    in.data += bytes;
+    in.left -= bytes;
+    return true;
 }
 
 // Petites couches d'un fichier de version 4, reordonnees pour le calcul.
-bool read_layers(std::FILE* f, Network& net) {
+bool read_layers(Reader& in, Network& net) {
     const int H = net.hidden, B = net.buckets;
     std::vector<std::int8_t> w1(std::size_t(B) * L2 * H);
     std::vector<std::int16_t> w2(std::size_t(B) * L3 * 2 * L2), w3(std::size_t(B) * L3);
@@ -361,9 +372,9 @@ bool read_layers(std::FILE* f, Network& net) {
     net.b2.resize(B * L3);
     net.w3.resize(w3.size());
     net.b3.resize(B);
-    if (!read_array(f, w1.data(), w1.size()) || !read_array(f, net.b1.data(), net.b1.size()) ||
-        !read_array(f, w2.data(), w2.size()) || !read_array(f, net.b2.data(), net.b2.size()) ||
-        !read_array(f, w3.data(), w3.size()) || !read_array(f, net.b3.data(), net.b3.size()))
+    if (!read_array(in, w1.data(), w1.size()) || !read_array(in, net.b1.data(), net.b1.size()) ||
+        !read_array(in, w2.data(), w2.size()) || !read_array(in, net.b2.data(), net.b2.size()) ||
+        !read_array(in, w3.data(), w3.size()) || !read_array(in, net.b3.data(), net.b3.size()))
         return false;
     net.narrow.assign(std::size_t(B) * (H / 32), 0);
     net.wide.assign(B, {});
@@ -406,16 +417,25 @@ bool load(const std::string& path, std::string& error) {
         error = "fichier introuvable : " + path;
         return false;
     }
-    // Lecture dans une copie : un fichier tronque ne doit pas abimer le
-    // reseau deja charge.
+    std::vector<unsigned char> bytes;
+    unsigned char block[1 << 16];
+    for (std::size_t n; (n = std::fread(block, 1, sizeof block, f)) > 0;) bytes.insert(bytes.end(), block, block + n);
+    std::fclose(f);
+    return load(bytes.data(), bytes.size(), error);
+}
+
+bool load(const unsigned char* data, std::size_t size, std::string& error) {
+    Reader in{data, size};
+    // Lecture dans une copie : un reseau tronque ne doit pas abimer celui qui
+    // est deja charge.
     Network net;
     char magic[4];
     std::uint32_t header[3];
     std::uint32_t buckets = 1;
     std::uint32_t layers[2] = {L2, L3};
-    bool ok = read_array(f, magic, 4) && read_array(f, header, 3);
-    if (ok && header[0] >= 2) ok = read_array(f, &buckets, 1);
-    if (ok && header[0] == 4) ok = read_array(f, layers, 2);
+    bool ok = read_array(in, magic, 4) && read_array(in, header, 3);
+    if (ok && header[0] >= 2) ok = read_array(in, &buckets, 1);
+    if (ok && header[0] == 4) ok = read_array(in, layers, 2);
     if (ok && (std::memcmp(magic, "TDNN", 4) != 0 || (header[0] != 1 && header[0] != 2 && header[0] != 4))) {
         error = "format de reseau inconnu";
         ok = false;
@@ -434,23 +454,21 @@ bool load(const std::string& path, std::string& error) {
         net.buckets = int(buckets);
         net.feature_weights.resize(std::size_t(INPUTS) * net.hidden);
         net.feature_bias.resize(net.hidden);
-        ok = read_array(f, net.feature_weights.data(), net.feature_weights.size()) &&
-             read_array(f, net.feature_bias.data(), net.feature_bias.size());
+        ok = read_array(in, net.feature_weights.data(), net.feature_weights.size()) &&
+             read_array(in, net.feature_bias.data(), net.feature_bias.size());
         if (ok && header[0] == 4) {
-            ok = read_layers(f, net);
+            ok = read_layers(in, net);
         } else if (ok) {
             net.output_weights.resize(2 * std::size_t(net.hidden) * net.buckets);
             net.output_bias.resize(net.buckets);
-            ok = read_array(f, net.output_weights.data(), net.output_weights.size()) &&
-                 read_array(f, net.output_bias.data(), net.output_bias.size());
+            ok = read_array(in, net.output_weights.data(), net.output_weights.size()) &&
+                 read_array(in, net.output_bias.data(), net.output_bias.size());
         }
-        char extra;
-        if (ok && std::fread(&extra, 1, 1, f) != 0) ok = false;
+        if (in.left != 0) ok = false;
         if (!ok) error = "taille de fichier inattendue";
     } else {
         error = "en-tete illisible";
     }
-    std::fclose(f);
     if (!ok) return false;
     network = std::move(net);
     loaded = true;

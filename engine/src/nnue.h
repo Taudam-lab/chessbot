@@ -31,6 +31,7 @@
 // l'evaluation classique (eval.cpp).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -64,6 +65,8 @@ int hidden();
 // Charge un reseau exporte par tools/train_nnue768.py. En cas d'echec, renvoie
 // faux, explique pourquoi dans `error` et laisse le reseau precedent en place.
 bool load(const std::string& path, std::string& error);
+// Le meme, depuis le contenu du fichier deja en memoire (reseau integre).
+bool load(const unsigned char* data, std::size_t size, std::string& error);
 namespace detail {
 extern bool active_flag;
 }

@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 25/12/2026 | [Réseau intégré à l'exécutable](2026-12-25-reseau-integre.md) | Décision + résultat | En test | `taudambot` contient son réseau et le charge seul, en vue du CCRL ; jeu identique, Linux non testé |
 | 24/12/2026 | [Vitesse : double balayage des coups](2026-12-24-vitesse-double-balayage.md) | Décision + résultat | Retenue | Un balayage par coup au lieu de deux et élagage avant `make_move` : +22 % de n/s sur t2d contre la v42, recherche identique ; déployé (image v43) |
 | 24/12/2026 | [Génération gen 4](2026-12-24-datagen-gen4.md) | Décision | En test | Données jouées avec `net23` : départs à moins de 300 cp, 487 778 nouvelles ouvertures, parties gagnées arrêtées à 1 000 cp, 3 500 nœuds par coup (aussi cher que la gen 3, profondeur 7,2 contre 5,8) ; terminée le 25/12 : 1,036 Md de positions ; entraînement de `net234l` (gen 2 + 3 + 4) à suivre |
 | 23/12/2026 | [Réglage SPSA des élagages](2026-12-23-spsa-elagages-null-move-see.md) | Décision + résultat | Retenue | Déployé (image v42) : 16 constantes (élagages, null move, LMR, SEE) réglées par SPSA avec `net23`, 5 000 paires : +20 Elo [+5 ; +34] contre la v40 sur 618 parties en 10+0.1, SPRT accepté |

@@ -19,7 +19,7 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   couches de plus par tranche, `768 -> Hx2 -> 16 -> 32 -> 1`. Le reseau en
   production est de ce type : `lichess-bot-service/net23l-512-s8-tri.bin`, dont les
   neurones sont ranges par `tools/sort_neurons.py` (memes scores, plus rapide).
-- **Evaluation classique**, utilisee quand aucun reseau n'est charge : identique
+- **Evaluation classique**, utilisee quand aucun reseau n'est charge ni integre : identique
   au centipion pres a `app/bots/evaluation.py`. Ses constantes sont generees dans
   `src/eval_params.h` par `python -m tools.export_eval_params`, a relancer apres
   tout reglage.
@@ -28,7 +28,7 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
 
 | Option | Defaut | Role |
 |---|---|---|
-| `EvalFile` | vide | reseau NNUE a charger ; en cas d'echec, le moteur le dit sur stderr et garde l'evaluation precedente |
+| `EvalFile` | `<internal>` | reseau NNUE a charger ; en cas d'echec, le moteur le dit sur stderr et garde l'evaluation precedente. `<internal>`, `<empty>` ou vide : le reseau integre a l'executable. `<classical>` : l'evaluation classique |
 | `Hash` | 16 | table de transposition, en Mo ; gardee d'un coup a l'autre, videe a chaque nouvelle partie |
 | `Ponder` | false | declaree pour l'interface ; c'est `go ponder` / `ponderhit` qui commande la reflexion |
 
@@ -38,6 +38,13 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
 cd engine
 make            # Linux, ou mingw32-make sous Windows (C:\MinGW\bin dans le PATH)
 ```
+
+Le reseau de production est copie dans `taudambot` (`src/embedded_net.S`), qui le
+charge tout seul : l'executable suffit pour jouer. `make EMBED_NET=<fichier>` en
+integre un autre, `make EMBED_NET=` aucun (apres un `make clean`). Si seul `engine/`
+est present, comme dans l'image Docker et sur les VM de `tools/gcp_*.sh`, rien n'est
+integre : `EvalFile` vaut alors `<empty>` par defaut, soit l'evaluation classique.
+`tool` et `datagen` n'ont jamais de reseau integre.
 
 Quatre executables sont produits dans `build/` (`.exe` sous Windows) :
 
@@ -103,6 +110,7 @@ dans le [README principal](../README.md#entraîner-un-réseau).
 | `src/movegen.*` | Generation des coups pseudo-legaux et legaux |
 | `src/eval.*`, `src/eval_params.h` | Evaluation (constantes generees depuis Python) |
 | `src/nnue.*` | Evaluation NNUE (accumulateur incremental, quantification) |
+| `src/embedded_net.S` | Reseau copie dans l'executable `taudambot` |
 | `src/search.*` | Recherche et gestion du temps |
 | `src/uci_main.cpp` | Moteur UCI `taudambot` |
 | `src/perft_main.cpp` | Programme de test `perft` |
