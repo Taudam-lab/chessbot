@@ -15,8 +15,10 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   Les mesures de chaque elagage sont dans `VERSIONS.md`.
 - **Evaluation NNUE** : reseau `768 -> Hx2 -> B` (SCReLU, entiers 16 bits), B = 1 ou
   une sortie par tranche de nombre de pieces, H = 256
-  ou 512, lu dans l'en-tete du fichier. Le reseau en production est
-  `lichess-bot-service/net23-512-s8.bin`.
+  ou 512, lu dans l'en-tete du fichier. Les fichiers de version 4 ont deux petites
+  couches de plus par tranche, `768 -> Hx2 -> 16 -> 32 -> 1`. Le reseau en
+  production est de ce type : `lichess-bot-service/net23l-512-s8-tri.bin`, dont les
+  neurones sont ranges par `tools/sort_neurons.py` (memes scores, plus rapide).
 - **Evaluation classique**, utilisee quand aucun reseau n'est charge : identique
   au centipion pres a `app/bots/evaluation.py`. Ses constantes sont generees dans
   `src/eval_params.h` par `python -m tools.export_eval_params`, a relancer apres

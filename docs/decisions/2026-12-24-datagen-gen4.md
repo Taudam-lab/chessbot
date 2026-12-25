@@ -2,7 +2,7 @@
 
 - **Date** : 24/12/2026 (heures en UTC)
 - **Type** : Décision
-- **Statut** : En test (génération lancée, ni entraînement ni match)
+- **Statut** : En test (génération terminée, entraînement en cours de lancement, pas de match)
 - **Branche / commit** : `nnue` @ `840824b` (moteur de la `v42`), plus `tools/gcp_datagen.sh` modifié, non commité
 - **Version concernée** : aucune
 
@@ -40,10 +40,24 @@ et beaucoup de positions.
 ## Lancement
 
 - VM Spot `datagen-20261224-101755` (c2d-highcpu-4), 30 h à partir de 09:19 le 24/12.
-- c2d-highcpu-16, -16 et -8 : lancement automatique depuis le portable quand le match des couches
-  (`arena-20261224-100628`, 56 vCPU sur un quota de 64) sera fini, 30 h aussi.
+- `datagen-20261224-104356` et `-104403` (c2d-highcpu-16), `-104410` (c2d-highcpu-8) : lancées vers 09:44, après la fin
+  du match des couches qui occupait le quota ; fin de génération le 25/12 à 15:45.
 - Débit sur la première VM, après une minute : 176 à 184 positions/s par vCPU (119 à 128 avec 5 000 nœuds, 216 en gen 3).
-  Attendu avec 44 vCPU : environ 860 M de positions, pour 8 à 10 $ (estimation).
+  Sur les trois suivantes, au démarrage : 222 à 224. Attendu avec 44 vCPU : environ 1 Md de positions, pour 8 à 10 $
+  (estimation).
+
+## Suite (25/12/2026) : génération terminée
+
+2 640 tranches, 15,5 Go, dernier dépôt à 15:44 : **1 035 804 908 positions**, 13 195 864 parties gardées, 8 605 590 jetées
+(39 %), d'après le total de chaque journal. Aucune VM restante. Deux tranches relues : 67 % des positions sous 300 cp.
+
+Entraînement décidé par l'utilisateur le 25/12 : `net234l-512-s8`, sur gen 2 + 3 + 4 (environ 2,3 Md de positions), avec
+l'architecture à couches de `net23l` et les mêmes réglages (`--hidden 512 --buckets 8 --epochs 8 --shuffle-files 32
+--layers`), pour que seules les données changent. Estimation : 8 h, 7,50 $. Disque de 350 Go au lieu de 200 (nouvelle
+option `--disk` de `tools/gcp_train.sh`). Premiers essais de lancement refusés, plus de GPU L4 libre en `europe-west1`.
+
+La validation se fait sur le dernier fichier, donc sur la gen 4 : elle **ne se compare pas** à celle de `net23l`
+(0,01021), faite sur la gen 3. Juge de paix : un match contre `net23l`, le réseau en ligne.
 
 ## Lecture honnête
 
@@ -54,7 +68,8 @@ et beaucoup de positions.
 
 ## Conséquences et suite
 
-Entraînement `--hidden 512 --buckets 8` sur gen 2 + 3 + 4, puis match contre `net23-512-s8`. À lancer avec l'accord de
+Prévu au départ : entraînement `--hidden 512 --buckets 8` sur gen 2 + 3 + 4, puis match contre `net23-512-s8` (remplacé
+par la suite ci-dessus). À lancer avec l'accord de
 l'utilisateur (environ 8 $ de plus selon les [idées](../idees.md)).
 
 ## Liens

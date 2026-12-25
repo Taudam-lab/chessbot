@@ -80,6 +80,16 @@ public:
     bool in_check() const { return is_attacked(king_square(side_), ~side_); }
     bool is_attacked(int sq, Color by) const;
 
+    // Pieces, des deux camps, qui masquent seules le roi de `c` a une piece
+    // glissante adverse.
+    Bitboard blockers(Color c) const;
+    // Le coup est-il legal, donne-t-il echec ? Sans le jouer. Valables si le camp
+    // au trait n'est pas en echec, et pour un coup qui n'est ni un roque, ni une
+    // promotion, ni une prise en passant. `own`, `their` : blockers() du camp au
+    // trait et de l'adversaire.
+    bool quick_legal(Move m, Bitboard own) const;
+    bool quick_check(Move m, Bitboard their) const;
+
     Color side_to_move() const { return side_; }
     Bitboard pieces(Color c, PieceType pt) const { return pieces_[c][pt]; }
     Bitboard pieces(Color c) const { return occupied_[c]; }

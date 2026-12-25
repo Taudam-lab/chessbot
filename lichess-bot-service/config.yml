@@ -55,7 +55,7 @@ engine:
   # charge pas, le moteur garde l'evaluation classique et le dit sur stderr.
   uci_options:
     Hash: 256
-    EvalFile: /lichess-bot/engines/net23-512-s8.bin
+    EvalFile: /lichess-bot/engines/net23l-512-s8-tri.bin
 
   silence_stderr: false
 

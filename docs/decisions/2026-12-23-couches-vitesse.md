@@ -1,10 +1,10 @@
-# Couches supplémentaires dans le réseau : erreur −2,9 %, vitesse −16 %, +4 Elo [−5 ; +13] sans verdict
+# Couches supplémentaires dans le réseau : erreur −2,9 %, vitesse −16 %, +15 Elo [+3 ; +27] sur le moteur de la v42
 
 - **Date** : 23/12/2026
-- **Type** : Résultat
-- **Statut** : En test (premier match sans verdict, suite en cours sur le moteur de la `v42`)
-- **Branche / commit** : `couches` sur `55b1830`, non commitée (dossier `chessbot-couches`)
-- **Version concernée** : aucune (moteur de la `v39`)
+- **Type** : Décision + résultat
+- **Statut** : Retenue
+- **Branche / commit** : `net23l-v42` @ `2021cd9`, fusionnée dans `nnue` ; essais sur `couches` (dossier `chessbot-couches`, non commitée)
+- **Version concernée** : `v29-net23l` / image `v45`
 
 ## Contexte
 
@@ -68,7 +68,35 @@ Match lancé à 20h30 UTC : couches contre `net23` (moteur `55b1830`), 10+0.1, S
 | `net23l-512-s8` vs `net23-512-s8`, moteur `55b1830` | 10+0.1 | 2 000 (plafond) | 50,6 % (372 V / 1280 N / 348 D) | +4 [−5 ; +13] |
 
 SPRT [0 ; 10] : LLR −0,41 à 1 000 paires, aucune conclusion. 0 défaite au temps. Le match continue sur le moteur de la
-`v42` des deux côtés (VM `arena-20261224-100628`, plafond 4 000 parties) : résultat à ajouter ici.
+`v42` des deux côtés (VM `arena-20261224-100628`, plafond 4 000 parties).
+
+## Suite du 24/12 : second match, validé sur le moteur de la `v42`
+
+Branche `net23l-v42` (dossier `chessbot-net23l`) : moteur de la `v42` + code des couches. Avec `net23`, même
+recherche que la `v42` sur 60 positions sur 60. 10+0.1, Hash 256, 28 parties en parallèle, 0 défaite au temps.
+
+| Match | Parties | Score | Elo (IC 95 %) | SPRT [0 ; 10] |
+|---|---|---|---|---|
+| `net23l` vs `net23`, moteur `v42` | 1 176 | 52,1 % (242 V / 742 N / 192 D) | +15 [+3 ; +27] | LLR +3,01, H1 acceptée |
+| Les deux matchs réunis | 3 176 | 51,2 % (614 V / 2 022 N / 540 D) | +8 [+1 ; +15] | LLR +2,61, juste sous le seuil |
+
+- Le second match s'est arrêté sur un bon score : +15 est exagéré. Les deux réunis (+8) sont l'estimation la plus honnête.
+- Réunir suppose que le réseau apporte autant sur les deux moteurs (`v39` et `v42`), ce qui n'est pas vérifié.
+- Le match s'est joué sur le moteur de la `v42`. Sur celui de la `v43`, plus rapide, le réseau pèse un peu plus lourd :
+  l'effet sur l'Elo n'est pas mesuré.
+
+## Suite du 24/12 : vitesse sur t2d, puis déploiement
+
+Images telles que déployées, en alternance sur des VM Spot t2d-standard-1, deux à la fois, options de `config.yml` (Hash 256),
+6 positions × 2 s, 2 manches par VM.
+
+1. Image `v44` (code du match) : 20 à 25 % de n/s en moins que la `v43`. Au-delà de la limite de 20 % : pas déployée.
+2. Même calcul, plus rapide (image `v45`) : neurones rangés pour que plus de groupes de 4 entrées soient entièrement
+   nuls, donc sautés (`tools/sort_neurons.py` : 54 groupes calculés par évaluation au lieu de 80, relevés pendant de vraies
+   recherches) ; produits additionnés deux à deux en 16 bits ; poids alignés sur les lignes de cache.
+   **16,2 % de n/s en moins que la `v43`** [15,4 ; 17,0] (2,84 contre 3,39 M n/s).
+
+Exactitude : 20 000 scores identiques avant et après, avec et sans AVX2.
 
 ## Lecture honnête
 
@@ -84,6 +112,11 @@ SPRT [0 ; 10] : LLR −0,41 à 1 000 paires, aucune conclusion. 0 défaite au te
 
 Les deux critères fixés avant l'entraînement sont remplis (erreur au moins 2 % plus basse à l'époque 1, perte de vitesse
 sous 20 %). Le match décide : les zones du roi avaient aussi une meilleure validation (−1 %) et ont perdu (−12 Elo).
+
+Déployé le 24/12 à 11:05 (accord de l'utilisateur), après l'arène Lichess, par-dessus la v43 (image `v45`). Moteur identique à celui du
+match sur 60 positions sur 60 avec `net23l`, et à la `v43` sur 60 sur 60 avec `net23` ; perft et `check_uci` OK. Sommes
+entières : pire cas à 4,5 % de la limite 32 bits. Le fichier de réseau (version 4) est illisible par les images d'avant,
+mais chaque image porte le sien. Retour arrière : image `v43`.
 
 ## Liens
 

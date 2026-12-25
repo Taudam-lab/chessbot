@@ -12,6 +12,17 @@
 //     B > 1, chaque sortie a ses propres poids et le nombre de pieces sur
 //     l'echiquier choisit laquelle sert (une phase de jeu par sortie).
 //
+// Variante a couches (fichier de version 4) « 768 -> Hx2 -> 16 -> 32 -> 1 », la
+// partie apres l'accumulateur etant propre a chaque tranche de nombre de pieces :
+//   - H entrees dans [0, 127] : pour chaque camp, neurone i borne fois neurone
+//     i + H/2 borne ;
+//   - 16 neurones, dont on garde clamp(x, 0, 1) et min(x^2, 1), soit 32 valeurs ;
+//   - 32 neurones, clamp(x, 0, 1), puis le score.
+// Les entrees nulles sont sautees par groupes de 4 : `tools/sort_neurons.py` range
+// les neurones pour qu'il y en ait le plus possible, sans changer la fonction.
+// Tout est calcule en entiers : meme score avec tout compilateur, et que
+// l'export Python (`--check`).
+//
 // Quantification (identique a l'export Python) : accumulateur en int16 a
 // l'echelle QA = 255, poids de sortie a l'echelle QB = 64, score final
 // multiplie par SCALE = 400 (le score brut du reseau vaut cp / 400).
@@ -35,6 +46,11 @@ constexpr int MAX_HIDDEN = 512;
 constexpr int QA = 255;
 constexpr int QB = 64;
 constexpr int SCALE = 400;
+// Variante a couches : tailles fixes, echelles des poids et des activations.
+constexpr int L2 = 16, L3 = 32;
+constexpr int Q1 = 64;           // poids 16 neurones, int8
+constexpr int Q2 = 512;          // poids des deux dernieres couches, int16
+constexpr int UNIT = 127 * Q1;   // valeur 1 d'une activation
 
 // Un accumulateur par perspective (indice = couleur).
 struct Accumulator {

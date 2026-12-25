@@ -29,17 +29,17 @@ Où trouver quoi :
 - correction de l'évaluation statique selon les erreurs passées (historique de correction) ;
 - réflexion sur le temps adverse (ponder).
 
-**Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 8` (SCReLU, une sortie par tranche de nombre de pièces), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
+**Évaluation** (`engine/src/nnue.*`) : réseau `768 → 512×2 → 16 → 32 → 1` (les petites couches existent en 8 jeux, un par tranche de nombre de pièces), chargé par l'option UCI `EvalFile`. Sans réseau, le moteur utilise l'évaluation classique (`engine/src/eval.cpp`) : matériel, tables pièce/case, sécurité du roi et structure de pions, avec les mêmes constantes que `app/bots/evaluation.py`.
 
 **Gestion du temps** : chaque coup dépense une part de la pendule qui grandit au fil de la partie (1/45 au début, 1/25 à partir du coup 40), plus 80 % de l'incrément, et 25 % de budget en plus quand le bot réfléchit sur le temps adverse. Une nouvelle profondeur ne se lance que si moins de 70 % du budget est dépensé. La recherche s'allonge si le meilleur coup change ou si le score chute, et se raccourcit s'il est stable.
 
 ### Version en production
 
-`v27-spsa-3` (image `v42`, depuis le 23/12/2026) : réseau `net23-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
+`v29-net23l` (image `v45`, depuis le 24/12/2026) : réseau `net23l-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
 ## Progression du bot
 
-Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v27-spsa-3`) désigne ce qui change dans le jeu ; celui de l'image (`v42`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v29-net23l`) désigne ce qui change dans le jeu ; celui de l'image (`v45`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
 
 | Version | Image | Date | Changement | Elo en arène |
 |---|---|---|---|---|
@@ -75,7 +75,9 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v24-lmr-racine` | `v39` | 22/12 | réduction des coups tardifs (LMR) aussi à la racine | +16 [+4 ; +28] |
 | `v25-livre-corrige` | `v40` | 23/12 | 50 coups du livre corrigés | non mesuré |
 | `v26-temps-ponder` | `v41` | 23/12 | plus de temps par coup quand le bot réfléchit sur le temps adverse | +5 [−5 ; +16] contre l'image `v39`, en 60+0.6, non confirmé |
-| `v27-spsa-3` (en production) | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
+| `v27-spsa-3` | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
+| `v28-vitesse-2` | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
+| `v29-net23l` (en production) | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
@@ -205,7 +207,8 @@ bash tools/gcp_train.sh --name net3 -- --hidden 512 --epochs 8 --shuffle-files 3
 | `net2-512` | 512 | les mêmes que `net2` | 8 |
 | `net2-512-s8` | 512, 8 sorties | les mêmes que `net2` | 8 |
 | `net3-512-s8` | 512, 8 sorties | 661 M de positions (gen 3), jouées avec `net2-512-s8` | 8 |
-| `net23-512-s8` (en production) | 512, 8 sorties | gen 2 + gen 3 : 1,26 milliard de positions | 8 |
+| `net23-512-s8` | 512, 8 sorties | gen 2 + gen 3 : 1,26 milliard de positions | 8 |
+| `net23l-512-s8` (en production) | 512, puis 16 et 32, 8 tranches | les mêmes que `net23-512-s8` | 8 |
 
 ## Outils
 
@@ -232,6 +235,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 | `datagen_openings` | extrait de parties réelles des positions de départ pour `datagen --openings` |
 | `train_nnue768` | entraîne le réseau (PyTorch) et l'exporte au format du moteur |
 | `gcp_train.sh` | le même entraînement sur une VM Spot avec GPU L4, données lues dans GCS |
+| `sort_neurons` | range les neurones d'un réseau à couches pour que le moteur en calcule moins (mêmes scores) |
 
 **Livre d'ouvertures**
 
@@ -269,7 +273,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 
 ```
 engine/               moteur C++ (production)
-lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23-512-s8.bin
+lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23l-512-s8-tri.bin (net23-512-s8.bin : génération de données)
   gcp/                construction (Cloud Build), démarrage de la VM, arènes Lichess (arene.py)
 app/
   uci.py              pont UCI du moteur Python

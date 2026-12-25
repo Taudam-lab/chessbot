@@ -1,10 +1,10 @@
-# Choix du coup balayé deux fois et coups élagués joués pour rien : −28 % de cycles à recherche identique
+# Choix du coup balayé deux fois et coups élagués joués pour rien : +22 % de n/s sur t2d à recherche identique
 
 - **Date** : 24/12/2026
-- **Type** : Résultat
-- **Statut** : En test (prototype mesuré sur le portable, rien dans `engine/`, rien de déployé)
-- **Branche / commit** : prototype à partir de `nnue` @ `840824b`, patch hors git
-- **Version concernée** : aucune (référence : moteur de l'image `v42`)
+- **Type** : Décision + résultat
+- **Statut** : Retenue, déployée le 24/12/2026 à 09:44 UTC (image `v43`, tag `v28-vitesse-2`)
+- **Branche / commit** : `vitesse-choix-coup` @ `197d1d5`, fusionnée dans `nnue` @ `65c5c7b`
+- **Version concernée** : `v28-vitesse-2` / image `v43` (référence et retour arrière : image `v42`)
 
 ## Contexte
 
@@ -39,10 +39,27 @@ de `data/eval_sample.jsonl` à profondeur 12.
 - 2 et 3 n'apportent rien de visible. Le bench est court : 2 pourrait compter avec une table pleine, non testé.
 - Elo non mesuré.
 
+## Suite (24/12/2026, 09 h 30 UTC) : mesuré sur une t2d
+
+Changements 1 et 4 codés sur la branche. VM Spot t2d-standard-1 (EPYC 7B13, comme le bot), GCC 12.2, options et PGO du
+Dockerfile, référence recompilée depuis `840824b` (moteur de la `v42`), mesures alternées.
+
+| Mesure | Référence (n/s) | Branche (n/s) | Écart |
+|---|---|---|---|
+| UCI, `Hash 256`, 6 positions × 3 s, moyenne de 4 manches | 2 936 573 | 3 584 966 | **+22,1 %** |
+| `bench 13`, moyenne de 5 passes | 3 286 834 | 4 036 779 | +22,8 % |
+
+Les plages ne se recoupent pas (UCI : 2,90 à 2,97 M contre 3,56 à 3,63 M). Une passe du bench de la branche est basse
+(3,59 M contre 4,07 à 4,20 M), sans cause connue.
+
+Recherche identique : 3 544 225 nœuds au bench 13 ; mêmes coup, score, profondeur et nœuds sur 100 positions à
+profondeur 12. Tests de légalité et d'échec sans jouer le coup : 0 écart sur 11 069 676 coups. perft OK.
+
+Elo non mesuré ; environ +15 à +20 selon la règle de 50 à 70 Elo par doublement de vitesse.
+
 ## Conséquences et suite
 
-Prochaine étape, avec l'accord de l'utilisateur : coder 1 et 4 sur une branche, mesurer les n/s sur une t2d-standard-1
-contre l'image `v42`, puis déployer.
+Déployé en image `v43` (cf. `VERSIONS.md`), sans match : seul le temps change. L'arène Lichess de 10 h 00 UTC se joue avec.
 
 ## Liens
 
