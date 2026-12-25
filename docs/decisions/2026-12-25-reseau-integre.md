@@ -3,7 +3,7 @@
 - **Date** : 25/12/2026
 - **Type** : Décision + résultat
 - **Statut** : En test
-- **Branche / commit** : `release-ccrl` @ `6b57086`
+- **Branche / commit** : `release-ccrl` @ `5a6022c`
 - **Version concernée** : aucune (rien n'est déployé ; l'image de production n'est pas concernée)
 
 ## Contexte
@@ -36,16 +36,23 @@ Vérifications sous Windows (MinGW 32 bits, `-O3 -march=native`), contre le mote
 | `tools.check_uci`, 2 parties | tout est OK |
 | Compilation PGO + LTO | 1 594 317 nœuds |
 
+Vérifications sous Linux (conteneur `debian:bookworm-slim`, g++ 12.2, 64 bits, `x86-64-v3`, PGO + LTO), au commit
+`5a6022c` :
+
+| Compilation | Résultat |
+|---|---|
+| Dépôt complet, lien statique | réseau intégré, `bench 11` à 1 594 317 nœuds, joue depuis un dossier vide, aucune bibliothèque requise, 3,4 Mo |
+| `engine/` seul, options de l'image de production | sans réseau intégré ; 1 594 317 nœuds avec le fichier ; `perft suite 4` OK |
+
 ## Lecture honnête
 
 - Le jeu est identique : aucun gain d'Elo à attendre. La vitesse varie de 1,93 à 2,17 M n/s d'un essai à l'autre pour
   les deux moteurs, sans écart visible (4 essais chacun).
-- **La compilation sous Linux n'a pas été testée** (Docker arrêté), alors que l'assembleur a une partie propre à
-  Linux.
+- L'image Docker complète (avec lichess-bot) n'a pas été reconstruite : seule la compilation du moteur est vérifiée.
 
 ## Conséquences et suite
 
-- Tester la compilation sous Linux, puis compiler des exécutables 64 bits à publier.
+- Compiler les exécutables 64 bits à publier : celui de Linux est prêt à refaire, celui de Windows reste à essayer.
 - Jouer contre des moteurs classés au CCRL pour estimer le niveau.
 - Au changement de réseau de production, mettre à jour `EMBED_NET` dans `engine/Makefile`.
 
