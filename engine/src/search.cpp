@@ -87,8 +87,11 @@ int SEE_ORDER = 1;
 int SEE_ORDER_MARGIN = 44;
 // Historique de continuation : nombre de coups precedents pris en compte
 // (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Desactive :
-// -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups.
+// -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups. Il compte
+// aussi dans l'historique que lisent la LMR et l'elagage par l'historique.
+// CONT_HIST_KEEP_PCT : part gardee d'une recherche a l'autre (0 : efface).
 int CONT_HIST_PLIES = 0;
+int CONT_HIST_KEEP_PCT = 100;
 // Historique de correction de l'eval statique (0 : desactive). La somme des
 // entrees est divisee par CORRECTION_DIVISOR pour donner des centipions.
 // Seul : +31 Elo [+9 ; +53].
@@ -112,16 +115,18 @@ constexpr int LMR_MAX_REDUCTION = 4;
 // Corrections : moins en PV, pour un killer et pour un bon historique
 // (LMR_LOG_HIST a l'historique maximal), plus si l'eval statique ne s'ameliore
 // pas depuis le coup precedent du meme camp, et plus aux noeuds ou l'on attend
-// une coupure (LMR_LOG_CUT). Valeurs de depart posees a la main, a regler par SPSA.
+// une coupure (LMR_LOG_CUT). Valeurs du SPSA du 22/12/2026, sauf LMR_LOG_HIST, divise
+// par deux car l'historique peut comprendre la continuation. Seule, sans elle : -4 Elo
+// [-16 ; +7] contre la v39.
 int LMR_LOG = 0;
 int LMR_LOG_MIN_MOVE = 3;
-int LMR_LOG_BASE = 50;
-int LMR_LOG_DIVISOR = 225;
-int LMR_LOG_PV = 100;
-int LMR_LOG_KILLER = 100;
-int LMR_LOG_HIST = 200;
-int LMR_LOG_NOT_IMPROVING = 50;
-int LMR_LOG_CUT = 100;
+int LMR_LOG_BASE = 39;
+int LMR_LOG_DIVISOR = 241;
+int LMR_LOG_PV = 90;
+int LMR_LOG_KILLER = 121;
+int LMR_LOG_HIST = 100;
+int LMR_LOG_NOT_IMPROVING = 55;
+int LMR_LOG_CUT = 86;
 // ROOT_LMR = 1 : la LMR s'applique aussi aux coups calmes tardifs de la racine
 // (0 : tous les coups de la racine a pleine profondeur). A 1 : +16 Elo [+4 ; +28]
 // contre la v38 (1105 parties en 10+0.1, SPRT).
@@ -159,6 +164,15 @@ int IIR_MIN_DEPTH = 3;
 // (profondeur 0 : desactive). A 3 : -27 Elo [-49 ; -5], ecarte.
 int HIST_PRUNE_DEPTH = 0;
 int HIST_PRUNE_MARGIN = 2000;
+// Elagage des coups tardifs (LMP) : pres des feuilles, hors PV, les coups calmes
+// sans echec sont ignores une fois LMP_BASE + LMP_FACTOR / 100 * profondeur^2
+// coups calmes cherches sans coupure (profondeur 0 : desactive). Le quota est
+// reduit a LMP_NOT_IMPROVING_PCT % quand l'eval statique ne s'ameliore pas.
+// Sans la continuation, a 4 avec un quota de 3 + d^2 : -23 Elo [-45 ; 0].
+int LMP_DEPTH = 0;
+int LMP_BASE = 4;
+int LMP_FACTOR = 150;
+int LMP_NOT_IMPROVING_PCT = 60;
 
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
@@ -433,6 +447,7 @@ Searcher::Searcher(int tt_megabytes) {
 void Searcher::new_game() {
     std::fill(correction_.begin(), correction_.end(), std::int16_t(0));
     std::memset(history_, 0, sizeof(history_));
+    std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
     oldest_generation_ = generation_ + 1;
     previous_depth_ = 0;
 }
@@ -520,6 +535,10 @@ int Searcher::move_score(Move m, Move tt_move, int ply) const {
     if (is_promotion(m)) return PROMOTION_SCORE + MVV_LVA[promotion_type(m)];
     if (m == killers_[ply][0]) return KILLER_SCORES[0];
     if (m == killers_[ply][1]) return KILLER_SCORES[1];
+    return quiet_history(m, ply);
+}
+
+int Searcher::quiet_history(Move m, int ply) const {
     int score = history_[pos_.side_to_move()][move_from(m)][move_to(m)];
     for (int back = 1; back <= CONT_HIST_PLIES; ++back) {
         const int previous = previous_move(ply, back);
@@ -605,7 +624,8 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     for (auto& by_from : history_)
         for (auto& by_to : by_from)
             for (int& value : by_to) value = value * HISTORY_KEEP_PCT / 100;
-    if (CONT_HIST_PLIES) std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
+    if (CONT_HIST_PLIES && CONT_HIST_KEEP_PCT < 100)
+        for (std::int16_t& value : continuation_) value = std::int16_t(value * CONT_HIST_KEEP_PCT / 100);
 
     SearchResult result;
     MoveList legal;
@@ -727,7 +747,7 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
     sort_moves(moves, scores);
 
     const bool in_check = pos_.in_check();
-    static_evals_[0] = (LMR_LOG || RFP_IMPROVING) && !in_check ? corrected_eval() : -INFINITE_SCORE;
+    static_evals_[0] = (LMR_LOG || RFP_IMPROVING || LMP_DEPTH) && !in_check ? corrected_eval() : -INFINITE_SCORE;
 
     best_move = NO_MOVE;
     best_score = -INFINITE_SCORE;
@@ -735,7 +755,7 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
         Move m = moves.moves[index];
         moved_[0] = moved_index(m);
         const bool quiet = !is_capture(m) && !is_promotion(m);
-        const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
+        const int history = quiet ? quiet_history(m, 0) : 0;
         pos_.make_move(m);
         int score;
         if (index == 0) {
@@ -861,6 +881,12 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     // Coups calmes cherches sans coupure : penalises si un autre coup coupe.
     Move quiets_tried[MAX_QUIETS_TRACKED];
     int quiet_count = 0;
+    // Quota de coups calmes de la LMP (aucune limite si elle ne s'applique pas).
+    int quiet_quota = MAX_QUIETS_TRACKED + 1;
+    if (depth <= LMP_DEPTH) {
+        quiet_quota = LMP_BASE + LMP_FACTOR * depth * depth / 100;
+        if (!improving) quiet_quota = quiet_quota * LMP_NOT_IMPROVING_PCT / 100;
+    }
     // Pieces qui masquent chaque roi, calculees au premier coup elague du noeud.
     bool blockers_known = false;
     Bitboard own_blockers = 0, their_blockers = 0;
@@ -907,12 +933,13 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         // remontera pas l'eval statique jusqu'a alpha, meme avec une marge.
         // Seulement apres un premier coup cherche, et si on n'est pas mate.
         const bool prunable = quiet && !pv && !in_check && legal_count > 0 && best_score > -MATE_THRESHOLD;
-        const bool futile = prunable && depth <= FUTILITY_MAX_DEPTH &&
-                            static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha;
+        const bool futile = prunable && ((depth <= FUTILITY_MAX_DEPTH &&
+                                          static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha) ||
+                                         quiet_count >= quiet_quota);  // ou coup trop tardif (LMP)
         // Coup calme perdant : l'echange sur sa case d'arrivee coute du materiel.
         const bool losing_quiet = prunable && !futile && depth <= QUIET_SEE_MAX_DEPTH &&
                                   !see_ge(pos_, m, -QUIET_SEE_MARGIN * depth);
-        const int history = quiet ? history_[pos_.side_to_move()][move_from(m)][move_to(m)] : 0;
+        const int history = quiet ? quiet_history(m, ply) : 0;
         // Coup a elaguer : legalite et echec se testent sans le jouer. S'il donne
         // echec, il suit le chemin normal ci-dessous et reste cherche.
         if ((futile || losing_quiet || (losing_capture && best_score > -MATE_THRESHOLD)) && !is_promotion(m) &&
@@ -1123,6 +1150,7 @@ const std::vector<TuneParam>& tune_params() {
         {"SEE_ORDER", &SEE_ORDER, 0, 1},
         {"SEE_ORDER_MARGIN", &SEE_ORDER_MARGIN, 0, 400},
         {"CONT_HIST_PLIES", &CONT_HIST_PLIES, 0, 2},
+        {"CONT_HIST_KEEP_PCT", &CONT_HIST_KEEP_PCT, 0, 100},
         {"CORRECTION_HIST", &CORRECTION_HIST, 0, 1},
         {"CORRECTION_DIVISOR", &CORRECTION_DIVISOR, 4, 128},
         {"SINGULAR_MIN_DEPTH", &SINGULAR_MIN_DEPTH, 0, 20},
@@ -1148,6 +1176,10 @@ const std::vector<TuneParam>& tune_params() {
         {"IIR_MIN_DEPTH", &IIR_MIN_DEPTH, 0, 20},
         {"HIST_PRUNE_DEPTH", &HIST_PRUNE_DEPTH, 0, 12},
         {"HIST_PRUNE_MARGIN", &HIST_PRUNE_MARGIN, 0, 16384},
+        {"LMP_DEPTH", &LMP_DEPTH, 0, 12},
+        {"LMP_BASE", &LMP_BASE, 1, 30},
+        {"LMP_FACTOR", &LMP_FACTOR, 0, 500},
+        {"LMP_NOT_IMPROVING_PCT", &LMP_NOT_IMPROVING_PCT, 10, 100},
         {"TIME_MTG_OPENING", &TIME_MTG_OPENING, 5, 100},
         {"TIME_MTG_LATE", &TIME_MTG_LATE, 5, 100},
         {"TIME_NEW_DEPTH_PCT", &TIME_NEW_DEPTH_PCT, 10, 100},

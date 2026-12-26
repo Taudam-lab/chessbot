@@ -124,6 +124,8 @@ private:
     void search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
     int capture_score(Move m) const;
+    // Historique d'un coup calme : (camp, depart, arrivee), plus la continuation.
+    int quiet_history(Move m, int ply) const;
     bool is_draw() const;
     void check_time();
     void poll_ponderhit();
