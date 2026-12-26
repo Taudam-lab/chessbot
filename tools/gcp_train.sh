@@ -37,6 +37,8 @@
 #   --disk GO             disque de la VM (defaut : 200) : compter 85 Go par milliard de positions,
 #                         .zst et .npz compris, plus l'image systeme
 #   --service-account SA  (defaut : chessbot-datagen@taudambot-chess.iam.gserviceaccount.com)
+#   --continue            reprendre apres la derniere epoque deja dans gs://<bucket>/nets/NOM/ (VM reprise
+#                         par Google) ; repart de zero s'il n'y en a aucune. Memes arguments qu'au depart.
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
 #   --detach              lancer puis rendre la main (le portable peut s'eteindre)
 #   --dry-run             afficher le script distant, sans creer de VM
@@ -55,6 +57,7 @@ IMAGE_FAMILY=pytorch-2-9-cu129-ubuntu-2204-nvidia-580
 NET=
 KEEP=0
 DETACH=0
+CONTINUE=0
 YES=0
 DRY_RUN=0
 POLL_SECONDS=300
@@ -71,6 +74,7 @@ while [[ $# -gt 0 ]]; do
     --hours) HOURS=$2; shift 2 ;;
     --disk) DISK=$2; shift 2 ;;
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
+    --continue) CONTINUE=1; shift ;;
     --keep) KEEP=1; shift ;;
     --detach) DETACH=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -156,6 +160,19 @@ echo "Python : \$PY (\$(\$PY -c 'import torch; print(torch.__version__)'))"
 mkdir -p data out
 ${COPY}echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut -f1)"
 
+# --continue : poids et optimiseur de la derniere epoque deposee. Marques .sent :
+# deja dans GCS, a ne pas redeposer.
+RESUME=()
+if ((${CONTINUE})); then
+  for n in \$(gcloud storage ls "$NETS/$NET-e*.opt.pt" 2>/dev/null | sed -n 's/.*-e\([0-9]*\)\.opt\.pt\$/\1/p' | sort -rn); do
+    gcloud storage cp "$NETS/$NET-e\$n.pt" "$NETS/$NET-e\$n.opt.pt" out/ >/dev/null 2>&1 || continue
+    touch "out/$NET-e\$n.pt.sent" "out/$NET-e\$n.opt.pt.sent"
+    RESUME=(--resume "out/$NET-e\$n.pt" --start-epoch "\$n")
+    break
+  done
+  echo "reprise : \${RESUME[*]:-aucune epoque deposee, depart de zero}"
+fi
+
 # Depose chaque reseau d'epoque, ses poids et le journal du moment des qu'ils
 # sont ecrits (noms uniques : pas d'ecrasement).
 (
@@ -171,7 +188,7 @@ ${COPY}echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut 
 ) &
 
 set +e
-\$PY train_nnue768.py --data "data/*/*.zst" --device cuda --threads \$(nproc) --out out/$NET$QUOTED_ARGS 2>&1 | tee out/$NET.log
+\$PY train_nnue768.py --data "data/*/*.zst" --device cuda --threads \$(nproc) --out out/$NET$QUOTED_ARGS \${RESUME[@]+"\${RESUME[@]}"} 2>&1 | tee out/$NET.log
 code=\${PIPESTATUS[0]}
 set -e
 for f in out/$NET-e*.bin out/$NET-e*.pt out/$NET.bin out/$NET.pt out/$NET.log; do
