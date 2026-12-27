@@ -5,6 +5,8 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 27/12/2026 | [Exécutables à publier](2026-12-27-executables-release.md) | Décision + résultat | En test | 4 fichiers Windows et Linux, avec et sans AVX2, réseau `net234l` intégré, essayés avec 8 threads ; calcul du réseau 14 fois plus rapide sans AVX2 ; 8 cœurs contre 1 : +173 Elo [+148 ; +199] sur 300 parties en 10+0.1 ; rien de publié |
+| 27/12/2026 | [Recherche sur deux cœurs](2026-12-27-deux-coeurs.md) | Résultat | En test | Option `Threads` (Lazy SMP) : 2 cœurs contre 1, +63 Elo [+52 ; +75] sur 1 000 parties en 10+0.1 sans ponder, ×1,96 en n/s ; non déployé, la VM du bot n'a qu'un cœur |
 | 26/12/2026 | [Coups calmes en bloc](2026-12-26-coups-calmes-en-bloc.md) | Décision + résultat | Retenue | Continuation, LMR logarithmique et LMP ensemble, avant réglage : +13 Elo [+3 ; +24] contre la v46 (1 081 parties en 10+0.1, SPRT accepté) ; déployé le 27/12 (image v47), SPSA prêt |
 | 25/12/2026 | [Réseau intégré à l'exécutable](2026-12-25-reseau-integre.md) | Décision + résultat | En test | `taudambot` contient son réseau et le charge seul, en vue du CCRL ; jeu identique, vérifié sous Windows et Linux |
 | 24/12/2026 | [Vitesse : double balayage des coups](2026-12-24-vitesse-double-balayage.md) | Décision + résultat | Retenue | Un balayage par coup au lieu de deux et élagage avant `make_move` : +22 % de n/s sur t2d contre la v42, recherche identique ; déployé (image v43) |
