@@ -30,7 +30,7 @@ HEADERS := $(wildcard src/*.h)
 
 # Absent quand seul engine/ est copie (image Docker, VM de tools/gcp_*.sh) : le
 # moteur est alors compile sans reseau et attend EvalFile.
-EMBED_NET ?= $(wildcard ../lichess-bot-service/net23l-512-s8-tri.bin)
+EMBED_NET ?= $(wildcard ../lichess-bot-service/net234l-512-s8-tri.bin)
 ifneq ($(strip $(EMBED_NET)),)
   EMBED_OBJ := $(BUILD)/embedded_net.o
   EMBED_FLAGS := -DEMBEDDED_NET

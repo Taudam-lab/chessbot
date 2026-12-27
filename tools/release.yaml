@@ -1,0 +1,42 @@
+# Executables a publier, compiles et essayes sur Cloud Build (environ 5 min) :
+#   gcloud builds submit . --project taudambot-chess --region europe-west1 \
+#     --config tools/release.yaml --substitutions _VERSION=1.0
+# Resultat dans gs://taudambot-chess-nnue/release/<version>/.
+options: {machineType: E2_HIGHCPU_8}
+substitutions:
+  _VERSION: dev
+steps:
+  - id: linux
+    name: debian:bookworm-slim
+    waitFor: ['-']
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ make binutils > /dev/null 2>&1
+        bash tools/build_release.sh linux ${_VERSION} dist
+        make -s -C engine BUILD=b b/perft && engine/b/perft suite 4 | tail -1
+        for f in dist/*linux*; do
+          echo "== $$f"; ldd $$f 2>&1 | head -2; echo "instructions ymm : $$(objdump -d $$f | grep -c ymm)"
+          bash tools/check_threads.sh $$f 8
+        done
+  - id: windows
+    name: debian:bookworm-slim
+    waitFor: ['-']
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 wine64 wine make > /dev/null 2>&1
+        wine wineboot -i > /dev/null 2>&1 || true
+        bash tools/build_release.sh windows ${_VERSION} dist
+        for f in dist/*windows*; do
+          echo "== $$f"
+          x86_64-w64-mingw32-objdump -p $$f | grep "DLL Name"
+          echo "instructions ymm : $$(x86_64-w64-mingw32-objdump -d $$f | grep -c ymm), alignees sur la pile : $$(x86_64-w64-mingw32-objdump -d $$f | grep -E 'vmov(dqa|aps|apd|ntdq) ' | grep ymm | grep -cE '\((%rsp|%rbp)\)')"
+          bash tools/check_threads.sh "wine $$f" 8
+        done
+artifacts:
+  objects:
+    location: gs://taudambot-chess-nnue/release/${_VERSION}/
+    paths: ['dist/*']

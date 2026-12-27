@@ -1,7 +1,7 @@
 // Moteur UCI : l'executable que lance lichess-bot (ou toute interface UCI).
 //
-// Commandes gerees : uci, isready, ucinewgame, setoption (Hash, EvalFile), position
-// (startpos / fen, suivi de moves), go (wtime btime winc binc movestogo
+// Commandes gerees : uci, isready, ucinewgame, setoption (Hash, Threads, EvalFile),
+// position (startpos / fen, suivi de moves), go (wtime btime winc binc movestogo
 // movetime depth infinite ponder), ponderhit, stop, quit. Hors UCI,
 // `taudambot bench [profondeur] [reseau]` mesure la vitesse (voir run_bench).
 //
@@ -29,6 +29,7 @@
 #include "nnue.h"
 #include "position.h"
 #include "search.h"
+#include "thread.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -51,7 +52,14 @@ extern "C" const unsigned char taudambot_embedded_net_end[];
 
 namespace {
 
+// Numero de version des executables publies (tools/build_release.sh) ; absent ailleurs.
+#if defined(ENGINE_VERSION)
+#define TEXT_OF_(x) #x
+#define TEXT_OF(x) TEXT_OF_(x)
+const char* ENGINE_NAME = "Taudambot " TEXT_OF(ENGINE_VERSION);
+#else
 const char* ENGINE_NAME = "Taudambot";
+#endif
 const char* ENGINE_AUTHOR = "Montaigne";
 // Plafond de reflexion sans pendule, en ms (bot « lichess » du registre).
 constexpr double TIME_BUDGET_MS = 120000;
@@ -76,47 +84,7 @@ bool load_embedded_net(std::string& error) {
 #endif
 }
 
-// Thread minimal. Le MinGW de developpement (modele de threads win32) ne
-// fournit pas std::thread : on passe alors par l'API Windows.
-class Thread {
-public:
-    void start(std::function<void()> fn) {
-        join();
-        fn_ = std::move(fn);
-#if defined(_WIN32)
-        handle_ = CreateThread(nullptr, 0, &Thread::trampoline, this, 0, nullptr);
-#else
-        thread_.reset(new std::thread(fn_));
-#endif
-    }
-
-    void join() {
-#if defined(_WIN32)
-        if (handle_) {
-            WaitForSingleObject(handle_, INFINITE);
-            CloseHandle(handle_);
-            handle_ = nullptr;
-        }
-#else
-        if (thread_ && thread_->joinable()) thread_->join();
-        thread_.reset();
-#endif
-    }
-
-    ~Thread() { join(); }
-
-private:
-    std::function<void()> fn_;
-#if defined(_WIN32)
-    HANDLE handle_ = nullptr;
-    static DWORD WINAPI trampoline(LPVOID self) {
-        static_cast<Thread*>(self)->fn_();
-        return 0;
-    }
-#else
-    std::unique_ptr<std::thread> thread_;
-#endif
-};
+constexpr int MAX_THREADS = 64;
 
 void sleep_ms(int ms) {
 #if defined(_WIN32)
@@ -173,6 +141,7 @@ public:
                 send(std::string("id name ") + ENGINE_NAME);
                 send(std::string("id author ") + ENGINE_AUTHOR);
                 send("option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024");
+                send("option name Threads type spin default 1 min 1 max " + std::to_string(MAX_THREADS));
                 send(std::string("option name EvalFile type string default ") + DEFAULT_EVAL_FILE);
                 // Annonce pour les interfaces : la reflexion sur le temps
                 // adverse se decide par `go ponder`, l'option ne change rien.
@@ -230,7 +199,17 @@ private:
         }
         if (name == "Hash" && !value.empty()) {
             int mb = std::atoi(value.c_str());
-            if (mb >= 1 && mb <= 1024) searcher_.reset(new Searcher(mb));
+            if (mb >= 1 && mb <= 1024) {
+                searcher_.reset(new Searcher(mb));
+                searcher_->set_threads(threads_);
+            }
+        } else if (name == "Threads" && !value.empty()) {
+            // Lazy SMP : les threads auxiliaires partagent la table de transposition.
+            const int count = std::atoi(value.c_str());
+            if (count >= 1 && count <= MAX_THREADS) {
+                threads_ = count;
+                searcher_->set_threads(threads_);
+            }
         } else if (!value.empty() && set_tune_param(name, std::atoi(value.c_str()))) {
             return;
         } else if (name == "EvalFile") {
@@ -414,6 +393,7 @@ private:
     std::unique_ptr<Searcher> searcher_;
     Thread thread_;
     std::atomic<bool> stop_flag_{false};
+    int threads_ = 1;
 };
 
 // `taudambot bench [profondeur] [reseau]` : recherche a profondeur fixe sur
