@@ -142,5 +142,9 @@
   {
     "version": "v30-donnees-gen4",
     "since": "2026-12-26T16:23:48+00:00"
+  },
+  {
+    "version": "v31-coups-calmes",
+    "since": "2026-12-27T06:30:40+00:00"
   }
 ]

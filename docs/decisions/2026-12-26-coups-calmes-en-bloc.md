@@ -1,10 +1,10 @@
-# Continuation, LMR logarithmique et LMP codées en bloc, à régler puis à juger ensemble
+# Continuation, LMR logarithmique et LMP en bloc : +13 Elo [+3 ; +24] contre la v46, déployées avant réglage
 
 - **Date** : 26/12/2026
-- **Type** : Décision + résultat (hors ligne)
-- **Statut** : En test (aucun match de force joué)
-- **Branche / commit** : `recherche-calmes`, non commitée, à partir de `881b771` (image `v46`)
-- **Version concernée** : aucune ; tout est désactivé par défaut
+- **Type** : Décision + résultat
+- **Statut** : Retenue, déployée le 27/12 (réglage SPSA à décider)
+- **Branche / commit** : `recherche-calmes` @ `21d5670`, à partir de `881b771` (image `v46`)
+- **Version concernée** : `v31-coups-calmes` / image `v47`
 
 ## Contexte
 
@@ -36,16 +36,43 @@ en 1+0.02 est inutilisable (59 parties sur 60 perdues au temps, des deux côtés
 
 ## Lecture honnête
 
-- Rien ici ne mesure la force : les mesures hors ligne n'ont pas prédit l'Elo jusqu'ici, et 16 parties ne disent rien.
+- Les mesures ci-dessus ne disent rien de la force : les mesures hors ligne n'ont pas prédit l'Elo jusqu'ici, et 16 parties ne disent rien.
 - La continuation ne réduit pas visiblement l'arbre ; la baisse vient surtout de la LMP, qui avait perdu son match.
+
+## Suite (26/12/2026) : match contre la v46, SPRT accepté
+
+| Match | Cadence | Parties | Score | Elo (IC 95 %) |
+|---|---|---|---|---|
+| bloc (valeurs de départ) vs `881b771` | 10+0.1 | 1 081 | 51,9 % (159 V / 804 N / 118 D) | +13 [+3 ; +24] |
+
+`net234l-512-s8` et table de 256 Mo des deux côtés, sans ponder, 0 défaite au temps. SPRT [0 ; 10] : LLR +3,02 après 538
+paires [7, 82, 321, 119, 9], H1 acceptée. VM Spot c2d-highcpu-56, 28 parties en parallèle, de 17 h 44 à 18 h 03 UTC environ.
+
+- Un match arrêté sur un bon score le surestime un peu : le vrai gain est sans doute plus proche de +10 que de +20.
+- Le match juge le bloc entier : il ne dit pas quelle brique rapporte.
+- Une seule cadence, courte, et le moteur contre lui-même.
+
+## Suite (27/12/2026) : déploiement
+
+Décidé par l'utilisateur, avant le réglage SPSA. `CONT_HIST_PLIES=2`, `LMR_LOG=1` et `LMP_DEPTH=4` deviennent les valeurs
+par défaut ; les mettre à 0 redonne la recherche de la v46. Image `v47`, en ligne le 27/12 à 06:30 UTC. Retour arrière :
+image `v46`.
+
+Contrôles sur l'image avant la bascule : `perft suite 4` correct, réglages lus par UCI, `ponderhit` et pendule courte
+(0,8 s) sans erreur. Signature `bench 13` avec `net234l` : 1 660 078 nœuds (v46 : 2 939 612), la même à chaque passage. À
+profondeur fixe par UCI, le nombre de nœuds varie d'un lancement à l'autre, sur la v46 aussi : la graine du mélange des
+coups à la racine vient de l'horloge.
+
+Reste non mesuré : la force à cadence plus longue et avec ponder, comme sur Lichess.
 
 ## Conséquences et suite
 
-SPSA de 15 constantes (`tools/spsa.py`, prêt et essayé sur 6 paires), puis SPRT contre `881b771`, avec l'accord de
-l'utilisateur.
+Le bloc vaut mieux que ses parties essayées séparément. Prochaine étape, avec l'accord de l'utilisateur : SPSA des 15
+constantes (`tools/spsa.py`, prêt et essayé sur 6 paires), puis SPRT du bloc réglé contre la v47, et déploiement.
 
 ## Liens
 
+- Journal : `gs://taudambot-chess-nnue/calmes/arena-20261226-184251/` (dernier fichier : `arena-20261226-180417.log`)
 - Fichiers : `engine/src/search.cpp`, `engine/src/search.h`, `tools/spsa.py`
 - Fiches liées : [continuation](2026-12-14-correction-continuation-singulieres.md), [LMR log](2026-12-13-lmr-logarithmique.md),
   [LMP](2026-12-13-diagnostic-lmp-prises-perdantes.md)

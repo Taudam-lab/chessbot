@@ -9,8 +9,8 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   glissantes, hachage Zobrist incremental. Validee par perft.
 - **Recherche** : approfondissement iteratif, fenetres d'aspiration, PVS, table de
   transposition gardee entre les coups, reverse futility, futility, null move
-  adaptatif, echange statique, LMR, IIR, extensions d'echec et singulieres,
-  killers, historique, correction de l'eval statique, quiescence avec delta
+  adaptatif, echange statique, LMR logarithmique, LMP, IIR, extensions d'echec
+  et singulieres, killers, historique et continuation, correction de l'eval statique, quiescence avec delta
   pruning, gestion du temps a deux limites, ponder. Un seul thread de recherche.
   Les mesures de chaque elagage sont dans `VERSIONS.md`.
 - **Evaluation NNUE** : reseau `768 -> Hx2 -> B` (SCReLU, entiers 16 bits), B = 1 ou

@@ -22,9 +22,9 @@ Où trouver quoi :
 
 - approfondissement itératif (un coup jouable à tout instant), fenêtres d'aspiration et recherche à fenêtre nulle (PVS) ;
 - table de transposition (256 Mo en production, 16 par défaut), gardée d'un coup à l'autre pendant la partie ;
-- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, coups calmes selon leur historique, puis prises perdantes ;
-- élagages : reverse futility, futility, null move selon la profondeur et l'avance, coups perdants à l'échange statique (prises et coups calmes) ;
-- réductions : Late Move Reductions, y compris à la racine, et réduction des positions sans coup de la table (IIR) ;
+- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, coups calmes selon leur historique et les deux coups précédents (continuation), puis prises perdantes ;
+- élagages : reverse futility, futility, null move selon la profondeur et l'avance, coups perdants à l'échange statique (prises et coups calmes), coups calmes tardifs (LMP) ;
+- réductions : Late Move Reductions logarithmiques, y compris à la racine, et réduction des positions sans coup de la table (IIR) ;
 - extensions d'échec et singulières, quiescence avec delta pruning ;
 - correction de l'évaluation statique selon les erreurs passées (historique de correction) ;
 - réflexion sur le temps adverse (ponder).
@@ -35,11 +35,11 @@ Où trouver quoi :
 
 ### Version en production
 
-`v30-donnees-gen4` (image `v46`, depuis le 26/12/2026) : réseau `net234l-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
+`v31-coups-calmes` (image `v47`, depuis le 27/12/2026) : réseau `net234l-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
 ## Progression du bot
 
-Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v30-donnees-gen4`) désigne ce qui change dans le jeu ; celui de l'image (`v46`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v31-coups-calmes`) désigne ce qui change dans le jeu ; celui de l'image (`v47`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
 
 | Version | Image | Date | Changement | Elo en arène |
 |---|---|---|---|---|
@@ -78,7 +78,8 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v27-spsa-3` | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
 | `v28-vitesse-2` | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
 | `v29-net23l` | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
-| `v30-donnees-gen4` (en production) | `v46` | 26/12 | **réseau `net234l-512-s8`** : gen 4 ajoutée, 2,31 milliards de positions | +45 [+21 ; +69] |
+| `v30-donnees-gen4` | `v46` | 26/12 | **réseau `net234l-512-s8`** : gen 4 ajoutée, 2,31 milliards de positions | +45 [+21 ; +69] |
+| `v31-coups-calmes` (en production) | `v47` | 27/12 | **coups calmes** : historique de continuation, LMR logarithmique et élagage des coups tardifs (LMP), ensemble | +13 [+3 ; +24] |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.

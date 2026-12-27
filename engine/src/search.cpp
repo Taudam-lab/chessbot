@@ -86,11 +86,12 @@ int QUIET_SEE_MARGIN = 51;
 int SEE_ORDER = 1;
 int SEE_ORDER_MARGIN = 44;
 // Historique de continuation : nombre de coups precedents pris en compte
-// (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Desactive :
-// -3 Elo [-25 ; +18] en arene quand il ne sert qu'au tri des coups. Il compte
+// (0 : desactive ; 1 : coup adverse ; 2 : et notre coup d'avant). Il compte
 // aussi dans l'historique que lisent la LMR et l'elagage par l'historique.
+// Avec LMR_LOG = 1 et LMP_DEPTH = 4 : +13 Elo [+3 ; +24] contre la v46 (1081
+// parties en 10+0.1, SPRT). Seul, pour le tri des coups : -3 Elo [-25 ; +18].
 // CONT_HIST_KEEP_PCT : part gardee d'une recherche a l'autre (0 : efface).
-int CONT_HIST_PLIES = 0;
+int CONT_HIST_PLIES = 2;
 int CONT_HIST_KEEP_PCT = 100;
 // Historique de correction de l'eval statique (0 : desactive). La somme des
 // entrees est divisee par CORRECTION_DIVISOR pour donner des centipions.
@@ -117,8 +118,8 @@ constexpr int LMR_MAX_REDUCTION = 4;
 // pas depuis le coup precedent du meme camp, et plus aux noeuds ou l'on attend
 // une coupure (LMR_LOG_CUT). Valeurs du SPSA du 22/12/2026, sauf LMR_LOG_HIST, divise
 // par deux car l'historique peut comprendre la continuation. Seule, sans elle : -4 Elo
-// [-16 ; +7] contre la v39.
-int LMR_LOG = 0;
+// [-16 ; +7] contre la v39 ; avec elle et la LMP, voir CONT_HIST_PLIES.
+int LMR_LOG = 1;
 int LMR_LOG_MIN_MOVE = 3;
 int LMR_LOG_BASE = 39;
 int LMR_LOG_DIVISOR = 241;
@@ -168,8 +169,9 @@ int HIST_PRUNE_MARGIN = 2000;
 // sans echec sont ignores une fois LMP_BASE + LMP_FACTOR / 100 * profondeur^2
 // coups calmes cherches sans coupure (profondeur 0 : desactive). Le quota est
 // reduit a LMP_NOT_IMPROVING_PCT % quand l'eval statique ne s'ameliore pas.
-// Sans la continuation, a 4 avec un quota de 3 + d^2 : -23 Elo [-45 ; 0].
-int LMP_DEPTH = 0;
+// Sans la continuation, a 4 avec un quota de 3 + d^2 : -23 Elo [-45 ; 0]. Avec, voir
+// CONT_HIST_PLIES.
+int LMP_DEPTH = 4;
 int LMP_BASE = 4;
 int LMP_FACTOR = 150;
 int LMP_NOT_IMPROVING_PCT = 60;
