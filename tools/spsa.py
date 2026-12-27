@@ -63,26 +63,27 @@ class Param:
 #: depuis. Reglage 3 (22/12/2026) : la LMR logarithmique, en centiemes de demi-coup
 #: (rejetee en match). Reglage 4 (23/12/2026) : celles du reglage 1, faites avec
 #: net2, et les marges de l'echange statique, jamais reglees (+20 Elo, retenues).
+#: Reglage 5 (prepare le 26/12/2026) : les coups calmes en bloc (continuation, LMR
+#: logarithmique, LMP), avec les marges d'elagage qui en dependent.
 PARAMS = (
-    Param("RFP_MAX_DEPTH", 6, 1, 12, 1.0),
-    Param("RFP_MARGIN", 67, 10, 300, 10.0),
-    Param("FUTILITY_MAX_DEPTH", 5, 1, 8, 1.0),
+    Param("LMR_LOG_MIN_MOVE", 3, 1, 12, 1.0),
+    Param("LMR_LOG_BASE", 39, -200, 300, 20.0),
+    Param("LMR_LOG_DIVISOR", 241, 100, 600, 20.0),
+    Param("LMR_LOG_PV", 90, 0, 300, 25.0),
+    Param("LMR_LOG_KILLER", 121, 0, 300, 25.0),
+    Param("LMR_LOG_HIST", 100, 0, 800, 25.0),
+    Param("LMR_LOG_NOT_IMPROVING", 55, 0, 300, 20.0),
+    Param("LMR_LOG_CUT", 86, 0, 400, 25.0),
+    Param("LMP_DEPTH", 4, 0, 12, 1.0),
+    Param("LMP_BASE", 4, 1, 30, 1.0),
+    Param("LMP_FACTOR", 150, 0, 500, 25.0),
+    Param("LMP_NOT_IMPROVING_PCT", 60, 10, 100, 8.0),
     Param("FUTILITY_BASE", 61, 0, 400, 15.0),
     Param("FUTILITY_MARGIN", 96, 10, 400, 15.0),
-    Param("NULL_MOVE_MIN_DEPTH", 2, 1, 8, 1.0),
-    Param("NULL_MOVE_BASE_REDUCTION", 3, 1, 6, 1.0),
-    Param("NULL_MOVE_DEPTH_DIVISOR", 3, 2, 12, 1.0),
-    Param("LMR_MIN_MOVE", 4, 1, 12, 1.0),
-    Param("LMR_DEEP_MOVE", 9, 2, 30, 1.5),
-    Param("DELTA_MARGIN", 265, 0, 600, 25.0),
-    Param("SEE_MAX_DEPTH", 5, 0, 12, 1.0),
-    Param("SEE_MARGIN", 107, 0, 400, 15.0),
-    Param("SEE_ORDER_MARGIN", 44, 0, 400, 15.0),
-    Param("QUIET_SEE_MAX_DEPTH", 6, 0, 12, 1.0),
     Param("QUIET_SEE_MARGIN", 51, 0, 400, 10.0),
 )
-#: Options fixes des deux moteurs, comme en production.
-FIXED_OPTIONS = {"Hash": "256"}
+#: Options fixes des deux moteurs : table de la production, bloc a regler allume.
+FIXED_OPTIONS = {"Hash": "256", "CONT_HIST_PLIES": "2", "LMR_LOG": "1"}
 
 
 def schedule(k: int, total: int, r_end: float) -> tuple[list[float], list[float]]:

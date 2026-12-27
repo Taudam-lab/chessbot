@@ -22,9 +22,9 @@ Où trouver quoi :
 
 - approfondissement itératif (un coup jouable à tout instant), fenêtres d'aspiration et recherche à fenêtre nulle (PVS) ;
 - table de transposition (256 Mo en production, 16 par défaut), gardée d'un coup à l'autre pendant la partie ;
-- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, coups calmes selon leur historique, puis prises perdantes ;
-- élagages : reverse futility, futility, null move selon la profondeur et l'avance, coups perdants à l'échange statique (prises et coups calmes) ;
-- réductions : Late Move Reductions, y compris à la racine, et réduction des positions sans coup de la table (IIR) ;
+- tri des coups : coup de la table, captures (MVV-LVA), promotions, killers, coups calmes selon leur historique et les deux coups précédents (continuation), puis prises perdantes ;
+- élagages : reverse futility, futility, null move selon la profondeur et l'avance, coups perdants à l'échange statique (prises et coups calmes), coups calmes tardifs (LMP) ;
+- réductions : Late Move Reductions logarithmiques, y compris à la racine, et réduction des positions sans coup de la table (IIR) ;
 - extensions d'échec et singulières, quiescence avec delta pruning ;
 - correction de l'évaluation statique selon les erreurs passées (historique de correction) ;
 - réflexion sur le temps adverse (ponder).
@@ -35,11 +35,11 @@ Où trouver quoi :
 
 ### Version en production
 
-`v29-net23l` (image `v45`, depuis le 24/12/2026) : réseau `net23l-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
+`v31-coups-calmes` (image `v47`, depuis le 27/12/2026) : réseau `net234l-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
 ## Progression du bot
 
-Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v29-net23l`) désigne ce qui change dans le jeu ; celui de l'image (`v45`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v31-coups-calmes`) désigne ce qui change dans le jeu ; celui de l'image (`v47`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
 
 | Version | Image | Date | Changement | Elo en arène |
 |---|---|---|---|---|
@@ -77,7 +77,9 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v26-temps-ponder` | `v41` | 23/12 | plus de temps par coup quand le bot réfléchit sur le temps adverse | +5 [−5 ; +16] contre l'image `v39`, en 60+0.6, non confirmé |
 | `v27-spsa-3` | `v42` | 23/12 | troisième réglage SPSA (16 constantes) | +20 [+5 ; +34] contre l'image `v40` |
 | `v28-vitesse-2` | `v43` | 24/12 | même recherche, 22 % de nœuds par seconde en plus | non mesuré |
-| `v29-net23l` (en production) | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
+| `v29-net23l` | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
+| `v30-donnees-gen4` | `v46` | 26/12 | **réseau `net234l-512-s8`** : gen 4 ajoutée, 2,31 milliards de positions | +45 [+21 ; +69] |
+| `v31-coups-calmes` (en production) | `v47` | 27/12 | **coups calmes** : historique de continuation, LMR logarithmique et élagage des coups tardifs (LMP), ensemble | +13 [+3 ; +24] |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
@@ -101,7 +103,7 @@ cd engine && make && cd ..
 python -m tools.arena --bot-a cpp --eval-a lichess-bot-service/net23-512-s8.bin --bot-b hard --games 10
 ```
 
-`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, en réglant `EvalFile` sur `lichess-bot-service/net23-512-s8.bin`.
+`engine/build/taudambot` est un moteur UCI ordinaire : il se branche aussi sur une interface graphique, sans réglage : il contient le réseau de production. `EvalFile` permet d'en charger un autre.
 
 ### Les bots de l'arène
 
@@ -118,7 +120,7 @@ Registre dans `app/bots/__init__.py` :
 | `cpp-dev` | moteur C++ de `engine/build-dev` (`make BUILD=build-dev`), la version en cours de test |
 | `cpp-ponder`, `cpp-dev-ponder` | les deux mêmes, qui réfléchissent sur le temps adverse |
 
-Les bots `cpp*` n'ont pas de réseau par défaut : le donner avec `--eval-a` / `--eval-b`.
+Les bots `cpp*` jouent avec le réseau intégré à leur exécutable, s'il y en a un ; `--eval-a` / `--eval-b` en imposent un autre. À préciser toujours pour un match : un moteur compilé sans `lichess-bot-service/` (VM de `gcp_arena.sh`) ou avant le 25/12/2026 n'en contient pas.
 
 ## Jouer sur Lichess
 
@@ -208,7 +210,8 @@ bash tools/gcp_train.sh --name net3 -- --hidden 512 --epochs 8 --shuffle-files 3
 | `net2-512-s8` | 512, 8 sorties | les mêmes que `net2` | 8 |
 | `net3-512-s8` | 512, 8 sorties | 661 M de positions (gen 3), jouées avec `net2-512-s8` | 8 |
 | `net23-512-s8` | 512, 8 sorties | gen 2 + gen 3 : 1,26 milliard de positions | 8 |
-| `net23l-512-s8` (en production) | 512, puis 16 et 32, 8 tranches | les mêmes que `net23-512-s8` | 8 |
+| `net23l-512-s8` | 512, puis 16 et 32, 8 tranches | les mêmes que `net23-512-s8` | 8 |
+| `net234l-512-s8` (en production) | 512, puis 16 et 32, 8 tranches | gen 2 + gen 3 + gen 4 : 2,31 milliards de positions | 8 |
 
 ## Outils
 
@@ -273,7 +276,7 @@ Les scripts Python se lancent depuis la racine avec `python -m tools.<nom>`, les
 
 ```
 engine/               moteur C++ (production)
-lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net23l-512-s8-tri.bin (net23-512-s8.bin : génération de données)
+lichess-bot-service/  image du bot : Dockerfile, config.yml, book.bin, net234l-512-s8-tri.bin (net23-512-s8.bin : génération de données)
   gcp/                construction (Cloud Build), démarrage de la VM, arènes Lichess (arene.py)
 app/
   uci.py              pont UCI du moteur Python
