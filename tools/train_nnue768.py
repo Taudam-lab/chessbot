@@ -26,9 +26,13 @@ partie) ; perte : ecart quadratique avec sigmoid(sortie du reseau).
 
 Donnees : fichiers texte de datagen (« FEN | score | resultat », points de vue
 des Blancs), bruts ou compresses en .zst. Chaque fichier est converti une fois
-pour toutes en .npz a cote de lui (relu tant qu'il est plus recent que la source).
-Le melange se fait par groupes de fichiers (--shuffle-files a la fois) pour
-borner la memoire : le portable n'a que 8 Go.
+pour toutes en .pos a cote de lui (relu tant qu'il est plus recent que la source).
+
+Melange : une partie donne environ 80 positions qui se ressemblent et ont le meme
+resultat. Vues dans le meme groupe, elles sont apprises par coeur puis oubliees.
+Chaque fichier est donc melange a la conversion et coupe en --slices tranches ;
+a chaque epoque, les tranches sont tirees dans tous les fichiers, par groupes
+aussi gros en memoire que --shuffle-files fichiers (le portable n'a que 8 Go).
 
 Usage (depuis la racine du projet, dans un environnement avec torch) :
     python -m tools.train_nnue768 --data "data/datagen/*/*.zst" --epochs 10 --out data/nnue/net1
@@ -52,6 +56,7 @@ import sys
 import threading
 import time
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from multiprocessing import Pool
 
@@ -71,6 +76,10 @@ PAIR_SCALE = 255 * 255 / 512 / 127  # le moteur calcule (a * b) >> 9, a l'echell
 SQUARE_SCALE = UNIT / 8192  # et (x * x) >> 13, a l'echelle UNIT
 LAYER_CLIP = 7.9  # les sommes de 32 produits tiennent sur 32 bits
 PHASES = 8  # tranches de 4 pieces pour detailler l'erreur de validation
+# Fichiers convertis : une position fait 68 octets, donc une tranche se lit d'un bloc.
+CACHE = ".pos"
+ROW = np.dtype([("pieces", "<i2", (MAX_PIECES,)), ("score", "<i2"), ("stm", "u1"), ("result", "u1")])
+READERS = 8  # lectures en parallele
 KING = 5  # type de piece du roi : dans chaque vue, son propre roi est la piece 5
 # Zone du roi selon sa case, vue par sa perspective et apres miroir (roi toujours
 # sur les colonnes a-d). Ecrite dans le reseau : le moteur la lit, elle peut
@@ -128,13 +137,13 @@ def _open_text(path: str):
 
 
 def _convert(path: str) -> str:
-    """Convertit un fichier datagen en .npz (une fois) et renvoie son chemin."""
-    cache = path + ".npz"
+    """Convertit un fichier datagen (une fois) et renvoie le chemin du resultat."""
+    cache = path + CACHE
     if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
         return cache
     # Tableaux compacts plutot que listes Python : ~500 000 positions par
     # fichier, et plusieurs fichiers convertis en parallele sur 8 Go de memoire.
-    pieces, stm, score, result = array("H"), array("B"), array("h"), array("B")
+    pieces, stm, score, result = array("h"), array("B"), array("h"), array("B")
     pad = [PAD] * MAX_PIECES
     with _open_text(path) as f:
         for line in f:
@@ -147,45 +156,92 @@ def _convert(path: str) -> str:
             stm.append(side)
             score.append(max(-32000, min(32000, int(parts[1]))))
             result.append(int(round(float(parts[2]) * 2)))
-    tmp = cache + ".tmp.npz"
-    np.savez(
-        tmp,
-        pieces=np.frombuffer(pieces, dtype=np.uint16).reshape(-1, MAX_PIECES),
-        stm=np.frombuffer(stm, dtype=np.uint8),
-        score=np.frombuffer(score, dtype=np.int16),
-        result=np.frombuffer(result, dtype=np.uint8),
+    write_shuffled(
+        cache,
+        {
+            "pieces": np.frombuffer(pieces, dtype=np.int16).reshape(-1, MAX_PIECES),
+            "stm": np.frombuffer(stm, dtype=np.uint8),
+            "score": np.frombuffer(score, dtype=np.int16),
+            "result": np.frombuffer(result, dtype=np.uint8),
+        },
     )
-    os.replace(tmp, cache)
     return cache
 
 
+def file_order(n: int) -> np.ndarray:
+    """Ordre des n positions d'un fichier converti. Fixe : `read_in_order` le defait."""
+    return np.random.default_rng(0).permutation(n)
+
+
+def write_shuffled(path: str, data) -> None:
+    """Ecrit les positions (dictionnaire de colonnes ou tableau de ROW) dans `file_order`."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        # Par morceaux : plusieurs conversions tournent en meme temps.
+        for part in np.array_split(file_order(len(data["stm"])), 16):
+            rows = np.empty(len(part), ROW)
+            for name in ROW.names:
+                rows[name] = data[name][part]
+            rows.tofile(f)
+    os.replace(tmp, path)
+
+
+def read_in_order(path: str) -> np.ndarray:
+    """Un fichier converti en entier, ses parties a la suite comme dans la source."""
+    shuffled = np.fromfile(path, ROW)
+    rows = np.empty_like(shuffled)
+    rows[file_order(len(rows))] = shuffled
+    return rows
+
+
 def convert_all(paths: list[str], workers: int) -> list[str]:
-    todo = [p for p in paths if not (os.path.exists(p + ".npz") and os.path.getmtime(p + ".npz") >= os.path.getmtime(p))]
+    todo = [p for p in paths if not (os.path.exists(p + CACHE) and os.path.getmtime(p + CACHE) >= os.path.getmtime(p))]
     if todo:
-        print(f"conversion de {len(todo)} fichiers en .npz ({workers} processus)...", flush=True)
+        print(f"conversion de {len(todo)} fichiers en {CACHE} ({workers} processus)...", flush=True)
         with Pool(workers) as pool:
             pool.map(_convert, todo)
-    return [p + ".npz" for p in paths]
+    return [p + CACHE for p in paths]
 
 
-def load_npz(path: str) -> dict[str, np.ndarray]:
-    with np.load(path) as data:
-        return {k: data[k] for k in ("pieces", "stm", "score", "result")}
+def columns(rows: np.ndarray) -> dict[str, np.ndarray]:
+    return {name: np.ascontiguousarray(rows[name]) for name in ROW.names}
 
 
-def concat(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
-    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+def read_slices(files: list[tuple[str, int]], picks: np.ndarray, slices: int, pool: ThreadPoolExecutor) -> np.ndarray:
+    """Charge des tranches a la suite ; la tranche t est la t % slices du fichier t // slices."""
+    spans, total = [], 0
+    for t in picks.tolist():
+        path, n = files[t // slices]
+        first, last = n * (t % slices) // slices, n * (t % slices + 1) // slices
+        spans.append((path, first, total, last - first))
+        total += last - first
+    rows = np.empty(total, ROW)
+
+    def read(span) -> None:
+        path, first, at, count = span
+        with open(path, "rb") as f:
+            f.seek(first * ROW.itemsize)
+            if f.readinto(rows[at : at + count].view(np.uint8)) != count * ROW.itemsize:
+                raise OSError(f"{path} : lecture incomplete")
+
+    list(pool.map(read, spans))
+    return rows
 
 
-def batches(caches: list[str], batch_size: int, group: int, rng: np.random.Generator):
-    """Parcourt toutes les positions une fois, melangees par groupes de fichiers."""
-    order = rng.permutation(len(caches))
-    for start in range(0, len(order), group):
-        data = concat([load_npz(caches[i]) for i in order[start : start + group]])
-        perm = rng.permutation(len(data["stm"]))
-        for b in range(0, len(perm) - batch_size + 1, batch_size):
-            idx = perm[b : b + batch_size]
-            yield {k: v[idx] for k, v in data.items()}
+def batches(files: list[tuple[str, int]], batch_size: int, group: int, slices: int, rng: np.random.Generator):
+    """Parcourt toutes les positions une fois, par groupes de tranches de tous les fichiers.
+
+    `files` : (fichier converti, nombre de positions). Un groupe tient autant de
+    memoire que `group` fichiers entiers.
+    """
+    order = rng.permutation(len(files) * slices)
+    with ThreadPoolExecutor(READERS) as pool:
+        for start in range(0, len(order), group * slices):
+            rows = read_slices(files, order[start : start + group * slices], slices, pool)
+            perm = rng.permutation(len(rows))
+            for b in range(0, len(perm) - batch_size + 1, batch_size):
+                yield columns(rows.take(perm[b : b + batch_size]))
+            del rows  # avant de charger le groupe suivant
 
 
 def prefetch(iterator, size: int = 16):
@@ -324,8 +380,7 @@ def to_tensors(batch: dict[str, np.ndarray], wdl: float, device: str = "cpu"):
     import torch
 
     # Envoi des donnees brutes (compactes) ; tous les calculs se font sur `device`.
-    raw = dict(batch, pieces=batch["pieces"].astype(np.int16))
-    data = {k: torch.from_numpy(v).to(device) for k, v in raw.items()}
+    data = {k: torch.from_numpy(v).to(device) for k, v in batch.items()}
     pieces, stm = data["pieces"].long(), data["stm"].long()
     # Vue des Noirs, comme black_view.
     black = torch.where(pieces == PAD, PAD, ((pieces // 64 + 6) % 12 * 64 + pieces % 64) ^ 56)
@@ -507,33 +562,30 @@ def train(args) -> None:
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
 
-    paths = sorted(p for pattern in args.data for p in glob.glob(pattern) if not p.endswith(".npz"))
+    paths = sorted(p for pattern in args.data for p in glob.glob(pattern) if not p.endswith((CACHE, ".tmp", ".npz")))
     if not paths:
         sys.exit(f"aucun fichier de donnees pour {args.data}")
     caches = convert_all(paths, args.threads)
-    sizes = []
-    for c in caches:
-        with np.load(c) as data:
-            sizes.append(len(data["stm"]))
+    sizes = [os.path.getsize(c) // ROW.itemsize for c in caches]
     total = sum(sizes)
     print(f"{len(caches)} fichiers, {total} positions", flush=True)
 
     # Validation : un fichier entier mis de cote (des parties jamais vues), ou
     # a defaut une tranche du fichier unique.
     if len(caches) >= 2:
-        val = load_npz(caches[-1])
-        train_caches = caches[:-1]
+        val = read_in_order(caches[-1])
+        train_files = list(zip(caches, sizes))[:-1]
     else:
-        data = load_npz(caches[0])
-        cut = int(len(data["stm"]) * 0.95)
-        val = {k: v[cut:] for k, v in data.items()}
+        rows = read_in_order(caches[0])
+        cut = int(len(rows) * 0.95)
+        val = rows[cut:]
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-        split = args.out + ".train.npz"
-        np.savez(split, **{k: v[:cut] for k, v in data.items()})
-        train_caches = [split]
-    val_n = min(len(val["stm"]), args.val_positions)
-    val = {k: v[:val_n] for k, v in val.items()}
-    print(f"validation : {val_n} positions", flush=True)
+        split = args.out + ".train" + CACHE
+        write_shuffled(split, rows[:cut])
+        train_files = [(split, cut)]
+    val = val[: args.val_positions]
+    print(f"validation : {len(val)} positions", flush=True)
+    print(f"melange : {args.slices} tranche(s) par fichier, groupes de {args.shuffle_files * args.slices}", flush=True)
 
     Net = _torch_model(args.layers)
     model = (Net(args.hidden, args.buckets) if args.layers else Net(args.hidden, args.buckets, args.king_zones)).to(args.device)
@@ -554,7 +606,7 @@ def train(args) -> None:
         scheduler.load_state_dict(state["scheduler"])
         for _ in range(args.start_epoch):
             rng = np.random.default_rng(rng.integers(1 << 63))  # autre ordre que la premiere epoque
-    val_t = to_tensors(val, args.wdl, args.device)
+    val_t = to_tensors(columns(val), args.wdl, args.device)
     val_phase = piece_bucket(val_t[0], PHASES)
 
     def val_loss() -> tuple[float, str]:
@@ -575,7 +627,7 @@ def train(args) -> None:
     for epoch in range(args.start_epoch, args.epochs):
         start, seen, running = time.time(), 0, 0.0
         last_print = start
-        for batch in prefetch(batches(train_caches, args.batch_size, args.shuffle_files, rng)):
+        for batch in prefetch(batches(train_files, args.batch_size, args.shuffle_files, args.slices, rng)):
             white, black, stm, target = to_tensors(batch, args.wdl, args.device)
             pred = torch.sigmoid(model(white, black, stm))
             loss = ((pred - target) ** 2).mean()
@@ -639,7 +691,10 @@ def main() -> None:
     parser.add_argument("--layers", action="store_true", help="petites couches 16 -> 32 -> 1 au lieu d'une sortie lineaire")
     parser.add_argument("--stop-above", type=float, help="arrete apres l'epoque 1 si la validation depasse ce seuil")
     parser.add_argument("--king-zones", action="store_true", help="poids d'entree par zone du roi, avec miroir")
-    parser.add_argument("--shuffle-files", type=int, default=8, help="fichiers melanges ensemble")
+    parser.add_argument("--shuffle-files", type=int, default=8, help="memoire d'un groupe, en nombre de fichiers")
+    parser.add_argument(
+        "--slices", type=int, default=64, help="tranches par fichier, tirees dans tous les fichiers (1 : fichiers entiers)"
+    )
     parser.add_argument("--val-positions", type=int, default=200_000)
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--device", default="cpu", help="cpu ou cuda (GPU)")
@@ -652,6 +707,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.layers and args.king_zones:
         parser.error("--layers et --king-zones ne se combinent pas")
+    if min(args.slices, args.shuffle_files) < 1:
+        parser.error("--slices et --shuffle-files doivent valoir au moins 1")
     if args.start_epoch and not (args.resume or "").endswith(".pt"):
         parser.error("--start-epoch demande --resume NOM-eN.pt")
     if args.check:
