@@ -18,7 +18,7 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   une sortie par tranche de nombre de pieces, H = 256
   ou 512, lu dans l'en-tete du fichier. Les fichiers de version 4 ont deux petites
   couches de plus par tranche, `768 -> Hx2 -> 16 -> 32 -> 1`. Le reseau en
-  production est de ce type : `lichess-bot-service/net234l-512-s8-tri.bin`, dont les
+  production est de ce type : `lichess-bot-service/net234m-512-s8-tri.bin`, dont les
   neurones sont ranges par `tools/sort_neurons.py` (memes scores, plus rapide).
 - **Evaluation classique**, utilisee quand aucun reseau n'est charge ni integre : identique
   au centipion pres a `app/bots/evaluation.py`. Ses constantes sont generees dans

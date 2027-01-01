@@ -35,10 +35,12 @@
 #   --zone ZONE           (defaut : europe-west1-b)
 #   --hours H             duree maximale de la VM (defaut : 8), en heures ou 8h30m
 #   --disk GO             disque de la VM (defaut : 200) : compter 85 Go par milliard de positions,
-#                         .zst et .npz compris, plus l'image systeme
+#                         .zst et .pos compris, plus l'image systeme
 #   --service-account SA  (defaut : chessbot-datagen@taudambot-chess.iam.gserviceaccount.com)
 #   --continue            reprendre apres la derniere epoque deja dans gs://<bucket>/nets/NOM/ (VM reprise
 #                         par Google) ; repart de zero s'il n'y en a aucune. Memes arguments qu'au depart.
+#   --from gs://B/X.pt    partir des poids d'un reseau existant (meme architecture) au lieu de zero ; avec
+#                         --continue, ne sert que si aucune epoque n'est encore deposee
 #   --keep                ne pas supprimer la VM a la fin (pour deboguer)
 #   --detach              lancer puis rendre la main (le portable peut s'eteindre)
 #   --dry-run             afficher le script distant, sans creer de VM
@@ -58,6 +60,7 @@ NET=
 KEEP=0
 DETACH=0
 CONTINUE=0
+FROM=
 YES=0
 DRY_RUN=0
 POLL_SECONDS=300
@@ -75,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --disk) DISK=$2; shift 2 ;;
     --service-account) SERVICE_ACCOUNT=$2; shift 2 ;;
     --continue) CONTINUE=1; shift ;;
+    --from) FROM=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --detach) DETACH=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -90,6 +94,7 @@ TRAIN_ARGS=("$@")
 for d in "${DATA[@]}"; do
   [[ $d == gs://* ]] || { echo "--data : gs://BUCKET/PREFIXE attendu" >&2; exit 2; }
 done
+[[ -z $FROM || $FROM == gs://*.pt ]] || { echo "--from : gs://BUCKET/RESEAU.pt attendu" >&2; exit 2; }
 [[ $HOURS =~ ^[1-9][0-9]*$ ]] && HOURS=${HOURS}h
 [[ $HOURS =~ ^[1-9][0-9]*h([0-9]+m)?$ ]] || { echo "--hours : 8 ou 8h30m attendu" >&2; exit 2; }
 
@@ -163,6 +168,10 @@ ${COPY}echo "\$(find data -name '*.zst' | wc -l) tranches, \$(du -sh data | cut 
 # --continue : poids et optimiseur de la derniere epoque deposee. Marques .sent :
 # deja dans GCS, a ne pas redeposer.
 RESUME=()
+if [[ -n "$FROM" ]]; then
+  gcloud storage cp "$FROM" out/depart.pt
+  RESUME=(--resume out/depart.pt)
+fi
 if ((${CONTINUE})); then
   for n in \$(gcloud storage ls "$NETS/$NET-e*.opt.pt" 2>/dev/null | sed -n 's/.*-e\([0-9]*\)\.opt\.pt\$/\1/p' | sort -rn); do
     gcloud storage cp "$NETS/$NET-e\$n.pt" "$NETS/$NET-e\$n.opt.pt" out/ >/dev/null 2>&1 || continue
@@ -170,8 +179,8 @@ if ((${CONTINUE})); then
     RESUME=(--resume "out/$NET-e\$n.pt" --start-epoch "\$n")
     break
   done
-  echo "reprise : \${RESUME[*]:-aucune epoque deposee, depart de zero}"
 fi
+echo "depart : \${RESUME[*]:-poids tires au hasard}"
 
 # Depose chaque reseau d'epoque, ses poids et le journal du moment des qu'ils
 # sont ecrits (noms uniques : pas d'ecrasement).
@@ -199,7 +208,7 @@ EOF
 
 echo "VM Spot $NAME : $MACHINE${ACCELERATOR:+ + $ACCELERATOR}, disque $DISK Go, zone $ZONE, projet $PROJECT (supprimee au plus tard apres $HOURS)"
 echo "Donnees : ${DATA[*]}  ->  reseaux : $NETS/ et data/nnue/$NET*.bin"
-echo "train_nnue768 :${QUOTED_ARGS:- (options par defaut)} --device cuda"
+echo "train_nnue768 :${QUOTED_ARGS:- (options par defaut)} --device cuda${FROM:+ ; depart : $FROM}"
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "--- script distant (run.sh) ---"
   cat "$WORK/run.sh"
