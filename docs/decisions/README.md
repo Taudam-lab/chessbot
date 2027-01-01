@@ -5,6 +5,7 @@ Une fiche par décision ou résultat, la plus récente en haut. Modèle et règl
 
 | Date | Fiche | Type | Statut | En une ligne |
 |---|---|---|---|---|
+| 27/12/2026 | [Mélange des données par tranches](2026-12-27-melange-par-tranches.md) | Décision + résultat | Retenue | Les positions d'une partie sont dispersées sur toute l'époque au lieu de passer ensemble : plus d'apprentissage par cœur, lecture 2 fois plus rapide, 2,6 fois moins de mémoire ; mais en petit, le réseau fini est à peine meilleur (0 et −0,8 % d'erreur) : à utiliser pour le prochain réseau, sans entraînement dédié ; 4 époques de plus depuis `net234l` : validation −0,09 % [−0,35 ; +0,17], match contre `net234l` : +6 [+0 ; +12] sur 4 000 parties, sans verdict, en ligne depuis le 01/01/2027 (image `v48`) |
 | 26/12/2026 | [Coups calmes en bloc](2026-12-26-coups-calmes-en-bloc.md) | Décision + résultat | Retenue | Continuation, LMR logarithmique et LMP ensemble, avant réglage : +13 Elo [+3 ; +24] contre la v46 (1 081 parties en 10+0.1, SPRT accepté) ; déployé le 27/12 (image v47), SPSA prêt |
 | 25/12/2026 | [Réseau intégré à l'exécutable](2026-12-25-reseau-integre.md) | Décision + résultat | En test | `taudambot` contient son réseau et le charge seul, en vue du CCRL ; jeu identique, vérifié sous Windows et Linux |
 | 24/12/2026 | [Vitesse : double balayage des coups](2026-12-24-vitesse-double-balayage.md) | Décision + résultat | Retenue | Un balayage par coup au lieu de deux et élagage avant `make_move` : +22 % de n/s sur t2d contre la v42, recherche identique ; déployé (image v43) |
