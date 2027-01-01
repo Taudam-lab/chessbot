@@ -18,7 +18,7 @@ Où trouver quoi :
 
 ## Le moteur
 
-**Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un seul cœur.
+**Recherche** (`engine/src/search.cpp`) : negamax avec élagage alpha-bêta, sur un cœur en production ; l'option UCI `Threads` en utilise plusieurs ([mesure](#jouer-sur-plusieurs-cœurs)).
 
 - approfondissement itératif (un coup jouable à tout instant), fenêtres d'aspiration et recherche à fenêtre nulle (PVS) ;
 - table de transposition (256 Mo en production, 16 par défaut), gardée d'un coup à l'autre pendant la partie ;
@@ -85,6 +85,16 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
 - Ces écarts sont mesurés entre deux versions du même moteur : ils ne s'additionnent pas, et ils sont plus faibles face aux adversaires variés de Lichess ([comparaison](docs/decisions/2026-12-13-arene-contre-lichess.md)).
+
+### Jouer sur plusieurs cœurs
+
+Avec `Threads` à 2 ou plus, des recherches auxiliaires tournent en parallèle et partagent la table de transposition (Lazy SMP). Même moteur (`v47`), même réseau, 1000 parties en 10+0.1, sans ponder :
+
+| Match | Score | Victoires / nulles / défaites | Elo |
+|---|---|---|---|
+| 2 cœurs contre 1 cœur | 59,0 % | 238 / 704 / 58 | **+63 [+52 ; +75]** |
+
+Ce n'est pas en production : la VM du bot (t2d-standard-1) n'a qu'un cœur. Détail et limites dans la [fiche](docs/decisions/2026-12-27-deux-coeurs.md).
 
 ## Lancer en local
 

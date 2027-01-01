@@ -5,7 +5,7 @@
 #include <cstring>
 #include <vector>
 
-#if defined(__AVX2__)
+#if defined(__AVX2__) || defined(__SSE4_1__)
 #include <immintrin.h>
 #endif
 
@@ -200,7 +200,7 @@ inline int slot(int block) {
 #endif
 }
 
-#if defined(__AVX2__)
+#if defined(__AVX2__) || defined(__SSE4_1__)
 // Positions des bits a 1 de chaque octet, pour lister les groupes non nuls.
 struct BitTable {
     std::uint16_t positions[256][8];
@@ -214,7 +214,9 @@ struct BitTable {
     }
 };
 const BitTable BITS;
+#endif
 
+#if defined(__AVX2__)
 inline __m256i load(const void* p) { return _mm256_loadu_si256(static_cast<const __m256i*>(p)); }
 
 // clamp(a, 0, QA) * clamp(b, 0, QA) >> 9 pour 16 neurones a et leurs voisins b,
@@ -308,6 +310,100 @@ int evaluate_layers(const Accumulator& acc, Color side_to_move, int bucket) {
                          _mm256_madd_epi16(_mm256_packs_epi32(rescale(h2), rescale(h3)), load(w3 + 16)));
     std::int32_t lanes[8];
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(lanes), sums);
+    std::int64_t total = network.b3[bucket];
+    for (std::int32_t lane : lanes) total += lane;
+    return int(total * SCALE / (std::int64_t(UNIT) * Q2));
+}
+#elif defined(__SSE4_1__)
+// Meme calcul que la version AVX2 ci-dessus (voir ses commentaires), avec des
+// registres de 128 bits, pour les processeurs d'avant 2013. Ici, `pack` garde l'ordre.
+inline __m128i load(const void* p) { return _mm_loadu_si128(static_cast<const __m128i*>(p)); }
+
+template <int H>
+inline __m128i products(const std::int16_t* values) {
+    const __m128i qa = _mm_set1_epi16(QA);
+    const __m128i a = _mm_min_epi16(_mm_max_epi16(load(values), _mm_setzero_si128()), qa);
+    const __m128i b = _mm_min_epi16(load(values + H / 2), qa);
+    return _mm_mulhi_epi16(_mm_slli_epi16(a, 7), b);
+}
+
+template <int H>
+int evaluate_layers(const Accumulator& acc, Color side_to_move, int bucket) {
+    static_assert(H % 64 == 0, "taille de couche cachee non geree");
+    constexpr int GROUPS = H / 4;
+    constexpr int R1 = L2 / 4, R2 = L3 / 4;  // registres par couche
+    const std::int8_t* w1 = network.w1.data() + std::size_t(bucket) * H * L2;
+    const std::int32_t* b1 = network.b1.data() + bucket * L2;
+    const std::int16_t* w2 = network.w2.data() + bucket * 2 * L2 * L3;
+    const std::int32_t* b2 = network.b2.data() + bucket * L3;
+    const std::int16_t* w3 = network.w3.data() + bucket * L3;
+    const std::uint8_t* narrow = network.narrow.data() + bucket * (GROUPS / 8);
+    const __m128i zero = _mm_setzero_si128(), ones = _mm_set1_epi16(1), unit = _mm_set1_epi32(UNIT);
+
+    alignas(16) std::uint8_t in[H + 16];
+    _mm_store_si128(reinterpret_cast<__m128i*>(in + H), zero);
+    std::uint16_t groups[GROUPS + 8];
+    int count = 0;
+    for (int at = 0; at < H; at += 16) {
+        const std::int16_t* values =
+            at < H / 2 ? acc.values[side_to_move] + at : acc.values[~side_to_move] + at - H / 2;
+        const __m128i bytes = _mm_packus_epi16(products<H>(values), products<H>(values + 8));
+        _mm_store_si128(reinterpret_cast<__m128i*>(in + at), bytes);
+        const unsigned mask = unsigned(_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(bytes, zero)))) &
+                              (narrow[at / 32] >> (at % 32 / 4));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(groups + count),
+                         _mm_add_epi16(_mm_set1_epi16(short(at / 4)), load(BITS.positions[mask])));
+        count += popcount(mask);
+    }
+
+    const auto group = [&](int g) {
+        std::int32_t four;
+        std::memcpy(&four, in + 4 * g, 4);
+        return _mm_set1_epi32(four);
+    };
+    __m128i s[R1];
+    for (int r = 0; r < R1; ++r) s[r] = load(b1 + 4 * r);
+    groups[count] = GROUPS;  // groupe nul, si leur nombre est impair
+    for (int k = 0; k < count; k += 2) {
+        const __m128i x = group(groups[k]), y = group(groups[k + 1]);
+        const std::int8_t *wx = w1 + groups[k] * 4 * L2, *wy = w1 + groups[k + 1] * 4 * L2;
+        for (int r = 0; r < R1; ++r) {
+            const __m128i p =
+                _mm_add_epi16(_mm_maddubs_epi16(x, load(wx + 16 * r)), _mm_maddubs_epi16(y, load(wy + 16 * r)));
+            s[r] = _mm_add_epi32(s[r], _mm_madd_epi16(p, ones));
+        }
+    }
+    for (const int g : network.wide[bucket]) {
+        const __m128i x = group(g);
+        for (int r = 0; r < R1; ++r)
+            s[r] = _mm_add_epi32(s[r], _mm_madd_epi16(_mm_maddubs_epi16(x, load(w1 + g * 4 * L2 + 16 * r)), ones));
+    }
+
+    const auto linear = [&](__m128i v) { return _mm_min_epi32(_mm_max_epi32(v, zero), unit); };
+    const auto square = [&](__m128i v) {
+        v = _mm_min_epi32(_mm_abs_epi32(v), unit);
+        return _mm_srli_epi32(_mm_mullo_epi32(v, v), 13);
+    };
+    alignas(16) std::int32_t pairs[L2];
+    for (int r = 0; r < R1; r += 2) {
+        _mm_store_si128(reinterpret_cast<__m128i*>(pairs + 2 * r), _mm_packs_epi32(linear(s[r]), linear(s[r + 1])));
+        _mm_store_si128(reinterpret_cast<__m128i*>(pairs + L2 / 2 + 2 * r),
+                        _mm_packs_epi32(square(s[r]), square(s[r + 1])));
+    }
+    __m128i h[R2];
+    for (int r = 0; r < R2; ++r) h[r] = load(b2 + 4 * r);
+    for (int i = 0; i < L2; ++i) {
+        const __m128i x = _mm_set1_epi32(pairs[i]);
+        const std::int16_t* w = w2 + i * 2 * L3;
+        for (int r = 0; r < R2; ++r) h[r] = _mm_add_epi32(h[r], _mm_madd_epi16(x, load(w + 8 * r)));
+    }
+    const __m128i top = _mm_set1_epi32(UNIT * Q2);
+    const auto rescale = [&](__m128i v) { return _mm_srai_epi32(_mm_min_epi32(_mm_max_epi32(v, zero), top), 9); };
+    __m128i sums = zero;
+    for (int r = 0; r < R2; r += 2)
+        sums = _mm_add_epi32(sums, _mm_madd_epi16(_mm_packs_epi32(rescale(h[r]), rescale(h[r + 1])), load(w3 + 4 * r)));
+    std::int32_t lanes[4];
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(lanes), sums);
     std::int64_t total = network.b3[bucket];
     for (std::int32_t lane : lanes) total += lane;
     return int(total * SCALE / (std::int64_t(UNIT) * Q2));

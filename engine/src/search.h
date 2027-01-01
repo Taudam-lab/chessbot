@@ -2,7 +2,10 @@
 //
 // Approfondissement iteratif, negamax alpha-beta avec PVS, table de
 // transposition, null move, LMR, extension d'echec, killers et historique,
-// quiescence avec delta pruning, gestion du temps a deux limites. Memes
+// quiescence avec delta pruning, gestion du temps a deux limites. Lazy SMP :
+// avec plusieurs threads, des recherches auxiliaires tournent en parallele et
+// remplissent la table de transposition partagee ; seul le thread principal
+// gere le temps et choisit le coup. Memes
 // constantes et memes regles que la version Python ; seuls l'ordre des coups a
 // egalite de tri et la table de transposition (taille fixe ici) different.
 #pragma once
@@ -18,6 +21,8 @@
 #include "position.h"
 
 namespace chess {
+
+class Thread;
 
 constexpr int MATE_SCORE = 1000000;
 constexpr int MATE_THRESHOLD = MATE_SCORE - 1000;  // au-dela, le score encode un mat
@@ -68,6 +73,13 @@ struct SearchResult {
 class Searcher {
 public:
     explicit Searcher(int tt_megabytes = 16);
+    ~Searcher();
+    Searcher(const Searcher&) = delete;
+    Searcher& operator=(const Searcher&) = delete;
+
+    // Nombre total de threads de recherche (1 = pas de thread auxiliaire).
+    // A appeler hors recherche.
+    void set_threads(int count);
 
     // Cherche le meilleur coup de `pos` (la position n'est pas modifiee).
     // `on_iteration` est appele a chaque profondeur terminee.
@@ -99,8 +111,8 @@ public:
     void new_game();
 
 private:
-    struct TTEntry {
-        std::uint64_t key;
+    // Contenu d'une entree de la table.
+    struct TTData {
         // Recherche qui a ecrit l'entree. Une entree plus ancienne que
         // oldest_generation_ compte comme vide : la table se vide sans cout.
         std::uint32_t generation;
@@ -109,6 +121,19 @@ private:
         std::uint8_t flag;
         Move move;
     };
+    // Entree en memoire, partagee entre threads sans verrou : `check` vaut
+    // cle ^ low ^ high. Une entree melangee par deux ecritures simultanees ne
+    // repond plus a sa cle et passe pour vide. Acces atomiques sans ordre
+    // impose : sur x86-64, de simples lectures et ecritures.
+    struct TTEntry {
+        std::atomic<std::uint64_t> check;
+        std::atomic<std::uint64_t> low;   // generation (32 bits hauts), score (32 bas)
+        std::atomic<std::uint64_t> high;  // profondeur (16), borne (8), coup (16)
+
+        std::uint64_t load(TTData& out) const;  // rend la cle
+        void save(std::uint64_t key, const TTData& data);
+    };
+    static_assert(sizeof(TTEntry) == 24, "taille d'une entree de la table");
 
     struct TimeUp {};
 
@@ -121,6 +146,9 @@ private:
     int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE,
                 bool cut_node = false);
     int quiescence(int alpha, int beta, int ply, bool in_check);
+    // Une profondeur entiere : recherche a la racine dans la fenetre d'aspiration
+    // autour de `previous_score`, elargie tant que le score en sort.
+    void search_depth(int depth, Move first, int previous_score, Move& best_move, int& best_score);
     void search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score);
     int move_score(Move m, Move tt_move, int ply) const;
     int capture_score(Move m) const;
@@ -143,7 +171,18 @@ private:
     int moved_index(Move m) const { return pos_.piece_on(move_from(m)) * 64 + move_to(m); }
     std::uint64_t next_random();
 
-    TTEntry* probe(std::uint64_t key);
+    // Thread auxiliaire : partage la table de `main`, a ses propres killers,
+    // historiques et graine.
+    Searcher(Searcher& main, int index);
+    void init_heuristics();
+    // Mise en place commune a tous les threads au debut d'une recherche.
+    void prepare(const Position& root, const SearchLimits& limits);
+    // Boucle d'un thread auxiliaire : approfondit jusqu'a `stop`.
+    void helper_search(int index);
+    void start_helpers(const Position& root);
+    void stop_helpers();
+
+    bool probe(std::uint64_t key, TTData& out) const;
     void store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move);
     // Charge en cache l'entree de la position courante : appele juste apres un
     // coup, le chargement se fait pendant les tests de legalite et d'echec,
@@ -161,7 +200,10 @@ private:
     struct FreeDeleter {
         void operator()(void* p) const { std::free(p); }
     };
-    std::unique_ptr<TTEntry[], FreeDeleter> tt_;
+    std::unique_ptr<TTEntry[], FreeDeleter> tt_storage_;  // vide pour un thread auxiliaire
+    TTEntry* tt_ = nullptr;
+    std::vector<std::unique_ptr<Searcher>> helpers_;
+    std::vector<std::unique_ptr<Thread>> helper_threads_;
     std::uint64_t tt_mask_ = 0;
     std::uint32_t generation_ = 0;
     std::uint32_t oldest_generation_ = 1;

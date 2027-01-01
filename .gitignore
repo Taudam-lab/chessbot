@@ -11,3 +11,6 @@ engine/build-dev/
 engine/build-native/
 engine/build-prod/
 engine/build-release/
+# Executables a publier (tools/build_release.sh)
+dist/
+build-release/

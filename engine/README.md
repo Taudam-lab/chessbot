@@ -11,7 +11,8 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
   transposition gardee entre les coups, reverse futility, futility, null move
   adaptatif, echange statique, LMR logarithmique, LMP, IIR, extensions d'echec
   et singulieres, killers, historique et continuation, correction de l'eval statique, quiescence avec delta
-  pruning, gestion du temps a deux limites, ponder. Un seul thread de recherche.
+  pruning, gestion du temps a deux limites, ponder. Un thread par defaut,
+  plusieurs avec l'option `Threads` (Lazy SMP : table de transposition partagee sans verrou).
   Les mesures de chaque elagage sont dans `VERSIONS.md`.
 - **Evaluation NNUE** : reseau `768 -> Hx2 -> B` (SCReLU, entiers 16 bits), B = 1 ou
   une sortie par tranche de nombre de pieces, H = 256
@@ -30,6 +31,7 @@ ecarte : reseau NNUE, elagages, gestion du temps, reflexion sur le temps adverse
 |---|---|---|
 | `EvalFile` | `<internal>` | reseau NNUE a charger ; en cas d'echec, le moteur le dit sur stderr et garde l'evaluation precedente. `<internal>`, `<empty>` ou vide : le reseau integre a l'executable. `<classical>` : l'evaluation classique |
 | `Hash` | 16 | table de transposition, en Mo ; gardee d'un coup a l'autre, videe a chaque nouvelle partie |
+| `Threads` | 1 | threads de recherche, de 1 a 64 ; ne pas depasser le nombre de coeurs physiques. 2 au lieu de 1 : +63 Elo [+52 ; +75] en 10+0.1 ([fiche](../docs/decisions/2026-12-27-deux-coeurs.md)) |
 | `Ponder` | false | declaree pour l'interface ; c'est `go ponder` / `ponderhit` qui commande la reflexion |
 
 ## Compiler
@@ -69,6 +71,7 @@ introuvables).
 python -m tools.check_perft    # comparaison a python-chess (depuis la racine du projet)
 python -m tools.check_engine   # evaluation classique et recherche comparees a la version Python
 python -m tools.check_uci      # protocole UCI, pendule, parties completes
+bash tools/check_threads.sh engine/build-dev/taudambot 2   # dialogue UCI avec 2 threads (depuis la racine, 25 s)
 ./build/tool bench 1500        # vitesse de recherche
 ./build/tool bench 1500 net.bin              # idem avec un reseau NNUE
 ./build/tool nnue-check net.bin < fens.txt   # accumulateur incremental = recalcul complet
@@ -112,6 +115,7 @@ dans le [README principal](../README.md#entraîner-un-réseau).
 | `src/nnue.*` | Evaluation NNUE (accumulateur incremental, quantification) |
 | `src/embedded_net.S` | Reseau copie dans l'executable `taudambot` |
 | `src/search.*` | Recherche et gestion du temps |
+| `src/thread.h` | Thread minimal (Windows et Linux), pour l'interface UCI et la recherche a plusieurs threads |
 | `src/uci_main.cpp` | Moteur UCI `taudambot` |
 | `src/perft_main.cpp` | Programme de test `perft` |
 | `src/tool_main.cpp` | Outil `tool` : evaluation, recherche et bench en mode lot |

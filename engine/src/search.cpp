@@ -22,6 +22,7 @@
 
 #include "eval.h"
 #include "movegen.h"
+#include "thread.h"
 
 namespace chess {
 
@@ -438,9 +439,23 @@ Searcher::Searcher(int tt_megabytes) {
 #endif
     if (!memory) throw std::bad_alloc();
     std::memset(memory, 0, bytes);
-    tt_.reset(static_cast<TTEntry*>(memory));
+    tt_storage_.reset(static_cast<TTEntry*>(memory));
+    tt_ = tt_storage_.get();
     tt_mask_ = entries - 1;
     rng_state_ = std::uint64_t(now_ticks()) | 1;
+    init_heuristics();
+}
+
+Searcher::Searcher(Searcher& main, int index) : tt_(main.tt_), tt_mask_(main.tt_mask_) {
+    // Graines distinctes : l'ordre des coups a la racine differe d'un thread
+    // a l'autre, ce qui disperse les recherches.
+    rng_state_ = (std::uint64_t(now_ticks()) ^ (0x9E3779B97F4A7C15ULL * std::uint64_t(index + 1))) | 1;
+    init_heuristics();
+}
+
+Searcher::~Searcher() { stop_helpers(); }
+
+void Searcher::init_heuristics() {
     continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
     correction_.resize(std::size_t(CORRECTION_TABLES) * 2 * CORRECTION_SIZE);
     std::memset(history_, 0, sizeof(history_));
@@ -452,6 +467,58 @@ void Searcher::new_game() {
     std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
     oldest_generation_ = generation_ + 1;
     previous_depth_ = 0;
+    for (auto& helper : helpers_) helper->new_game();
+}
+
+void Searcher::set_threads(int count) {
+    stop_helpers();
+    helper_threads_.clear();
+    helpers_.clear();
+    for (int i = 1; i < count; ++i) {
+        helpers_.emplace_back(new Searcher(*this, i));
+        helper_threads_.emplace_back(new Thread());
+    }
+}
+
+void Searcher::start_helpers(const Position& root) {
+    SearchLimits limits;  // ni temps ni noeuds : arretes par le thread principal
+    limits.max_depth = limits_.max_depth;
+    limits.use_quiescence = limits_.use_quiescence;
+    for (std::size_t i = 0; i < helpers_.size(); ++i) {
+        Searcher* helper = helpers_[i].get();
+        helper->clear_stop();
+        helper->generation_ = generation_;
+        helper->oldest_generation_ = oldest_generation_;
+        helper->prepare(root, limits);
+        const int index = int(i) + 1;
+        helper_threads_[i]->start([helper, index]() { helper->helper_search(index); });
+    }
+}
+
+void Searcher::stop_helpers() {
+    for (auto& helper : helpers_) helper->stop();
+    for (auto& thread : helper_threads_) thread->join();
+}
+
+void Searcher::helper_search(int index) {
+    ponder_search_ = false;
+    hard_deadline_ms_ = soft_deadline_ms_ = std::numeric_limits<double>::infinity();
+    Move best_move = NO_MOVE;
+    int best_score = 0;
+    // Un thread sur deux part d'une profondeur de plus : les threads ne
+    // cherchent pas tous la meme profondeur en meme temps.
+    for (int depth = 1 + index % 2; depth <= limits_.max_depth; ++depth) {
+        Move move = NO_MOVE;
+        int score = 0;
+        try {
+            search_depth(depth, best_move, best_score, move, score);
+        } catch (const TimeUp&) {
+            return;
+        }
+        best_move = move;
+        best_score = score;
+        if (std::abs(score) > MATE_THRESHOLD) return;
+    }
 }
 
 std::uint64_t Searcher::next_random() {
@@ -495,27 +562,44 @@ void Searcher::check_time() {
     if (elapsed_ms() >= hard_deadline()) throw TimeUp();
 }
 
-Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
-    TTEntry* entry = &tt_[key & tt_mask_];
-    if (entry->key == key && entry->generation >= oldest_generation_) return entry;
-    if (!TT_PERSIST) return nullptr;
-    entry = &tt_[(key & tt_mask_) ^ 1];
-    return entry->key == key && entry->generation >= oldest_generation_ ? entry : nullptr;
+std::uint64_t Searcher::TTEntry::load(TTData& out) const {
+    const std::uint64_t l = low.load(std::memory_order_relaxed), h = high.load(std::memory_order_relaxed);
+    out.generation = std::uint32_t(l >> 32);
+    out.score = std::int32_t(std::uint32_t(l));
+    out.depth = std::int16_t(std::uint16_t(h));
+    out.flag = std::uint8_t(h >> 16);
+    out.move = Move(h >> 32);
+    return check.load(std::memory_order_relaxed) ^ l ^ h;
+}
+
+void Searcher::TTEntry::save(std::uint64_t key, const TTData& data) {
+    const std::uint64_t l = (std::uint64_t(data.generation) << 32) | std::uint32_t(data.score);
+    const std::uint64_t h = std::uint64_t(std::uint16_t(data.depth)) | (std::uint64_t(data.flag) << 16) |
+                            (std::uint64_t(data.move) << 32);
+    low.store(l, std::memory_order_relaxed);
+    high.store(h, std::memory_order_relaxed);
+    check.store(key ^ l ^ h, std::memory_order_relaxed);
+}
+
+bool Searcher::probe(std::uint64_t key, TTData& out) const {
+    if (tt_[key & tt_mask_].load(out) == key && out.generation >= oldest_generation_) return true;
+    return TT_PERSIST && tt_[(key & tt_mask_) ^ 1].load(out) == key && out.generation >= oldest_generation_;
 }
 
 void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move) {
     TTEntry* slot = &tt_[key & tt_mask_];
-    if (TT_PERSIST && slot->key != key) {
+    TTData old, old_other;
+    if (TT_PERSIST && slot->load(old) != key) {
         // Deux cases possibles : celle de cette position, sinon la moins utile.
         // Le nouveau resultat est toujours garde, l'entree la plus profonde aussi.
         TTEntry* other = &tt_[(key & tt_mask_) ^ 1];
-        const auto worth = [this](const TTEntry& e) {
+        const auto worth = [this](const TTData& e) {
             if (e.generation < oldest_generation_) return -1000000;
             return e.depth - TT_AGE_PENALTY * int(std::min(generation_ - e.generation, 1000u));
         };
-        if (other->key == key || worth(*other) < worth(*slot)) slot = other;
+        if (other->load(old_other) == key || worth(old_other) < worth(old)) slot = other;
     }
-    *slot = TTEntry{key, generation_, score, std::int16_t(depth), flag, move};
+    slot->save(key, TTData{generation_, score, std::int16_t(depth), flag, move});
 }
 
 bool Searcher::is_draw() const {
@@ -609,25 +693,29 @@ void Searcher::record_killer(Move m, int ply) {
     }
 }
 
-SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
-                              const std::function<void(const SearchInfo&)>& on_iteration) {
-    start_ticks_ = now_ticks();
+void Searcher::prepare(const Position& root, const SearchLimits& limits) {
     limits_ = limits;
     pos_ = root;
     // Au cas ou le reseau aurait change depuis la construction de `root`.
     pos_.refresh_accumulator();
     nodes_ = 0;
-    ponder_search_ = pondering_;
     ponderhit_ms_ = -1;
     ponder_stop_ = false;
-    ++generation_;  // 0 : entree jamais ecrite
-    if (!TT_PERSIST) oldest_generation_ = generation_;  // toute la table redevient vide
     for (auto& slot : killers_) slot[0] = slot[1] = NO_MOVE;
     for (auto& by_from : history_)
         for (auto& by_to : by_from)
             for (int& value : by_to) value = value * HISTORY_KEEP_PCT / 100;
     if (CONT_HIST_PLIES && CONT_HIST_KEEP_PCT < 100)
         for (std::int16_t& value : continuation_) value = std::int16_t(value * CONT_HIST_KEEP_PCT / 100);
+}
+
+SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
+                              const std::function<void(const SearchInfo&)>& on_iteration) {
+    start_ticks_ = now_ticks();
+    ponder_search_ = pondering_;
+    ++generation_;  // 0 : entree jamais ecrite
+    if (!TT_PERSIST) oldest_generation_ = generation_;  // toute la table redevient vide
+    prepare(root, limits);
 
     SearchResult result;
     MoveList legal;
@@ -642,6 +730,7 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     hard_deadline_ms_ = limits.hard_ms > 0 ? limits.hard_ms : infinite;
     double soft_deadline = limits.soft_ms > 0 ? std::min(limits.soft_ms, hard_deadline_ms_) : hard_deadline_ms_;
     soft_deadline_ms_ = soft_deadline;
+    start_helpers(root);
 
     Move best_move = NO_MOVE;
     // Variante de la derniere profondeur terminee : son coup et le suivant.
@@ -651,34 +740,11 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     const int known_depth = TT_PERSIST ? previous_depth_ - TT_KNOWN_MARGIN : 0;
     for (int depth = 1; depth <= limits.max_depth; ++depth) {
         double iteration_started = elapsed_ms();
-        root_depth_ = depth;
         partial_best_ = NO_MOVE;
         Move move = NO_MOVE;
         int score = 0;
         try {
-            int delta = ASPIRATION_DELTA;
-            const bool aspiration =
-                delta > 0 && depth >= ASPIRATION_MIN_DEPTH && std::abs(result.score) < MATE_THRESHOLD;
-            int alpha = aspiration ? std::max(result.score - delta, -INFINITE_SCORE) : -INFINITE_SCORE;
-            int beta = aspiration ? std::min(result.score + delta, INFINITE_SCORE) : INFINITE_SCORE;
-            Move first = best_move;  // coup cherche en premier a la racine
-            for (;;) {
-                search_root(depth, first, alpha, beta, move, score);
-                // Score hors de la fenetre : ce n'est qu'une borne, on
-                // elargit du cote de l'echec et on recommence.
-                if (score <= alpha && alpha > -INFINITE_SCORE) {
-                    alpha = std::max(score - delta, -INFINITE_SCORE);
-                } else if (score >= beta && beta < INFINITE_SCORE) {
-                    beta = std::min(score + delta, INFINITE_SCORE);
-                    // Le coup qui depasse beta est meilleur que l'ancien : on
-                    // le cherche en premier a la recherche suivante.
-                    first = move;
-                } else {
-                    break;
-                }
-                delta *= 2;
-                if (delta > 1000) alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
-            }
+            search_depth(depth, best_move, result.score, move, score);
         } catch (const TimeUp&) {
             // Iteration incomplete : les coups deja explores l'ont ete a cette
             // profondeur et le meilleur precedent passait en premier.
@@ -730,11 +796,39 @@ SearchResult Searcher::search(const Position& root, const SearchLimits& limits,
     // meilleur coup trouve en cours de profondeur interrompue n'en a pas de
     // sure (et apres l'interruption, pos_ n'est plus la racine).
     result.ponder = result.best == pv_move ? ponder_move : NO_MOVE;
+    stop_helpers();
     result.nodes = nodes_;
+    for (const auto& helper : helpers_) result.nodes += helper->nodes_;
     previous_depth_ = result.depth;
     result.elapsed_ms = elapsed_ms();
     if (ponder_search_) result.pondered_ms = ponderhit_ms_ >= 0 ? ponderhit_ms_ : result.elapsed_ms;
     return result;
+}
+
+void Searcher::search_depth(int depth, Move first, int previous_score, Move& best_move, int& best_score) {
+    root_depth_ = depth;
+    int delta = ASPIRATION_DELTA;
+    const bool aspiration =
+        delta > 0 && depth >= ASPIRATION_MIN_DEPTH && std::abs(previous_score) < MATE_THRESHOLD;
+    int alpha = aspiration ? std::max(previous_score - delta, -INFINITE_SCORE) : -INFINITE_SCORE;
+    int beta = aspiration ? std::min(previous_score + delta, INFINITE_SCORE) : INFINITE_SCORE;
+    for (;;) {
+        search_root(depth, first, alpha, beta, best_move, best_score);
+        // Score hors de la fenetre : ce n'est qu'une borne, on
+        // elargit du cote de l'echec et on recommence.
+        if (best_score <= alpha && alpha > -INFINITE_SCORE) {
+            alpha = std::max(best_score - delta, -INFINITE_SCORE);
+        } else if (best_score >= beta && beta < INFINITE_SCORE) {
+            beta = std::min(best_score + delta, INFINITE_SCORE);
+            // Le coup qui depasse beta est meilleur que l'ancien : on
+            // le cherche en premier a la recherche suivante.
+            first = best_move;
+        } else {
+            break;
+        }
+        delta *= 2;
+        if (delta > 1000) alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+    }
 }
 
 void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, Move& best_move, int& best_score) {
@@ -807,20 +901,21 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     int tt_score = 0, tt_depth = -1;
     bool tt_lower = false;  // le score de la table est exact ou un minorant
     bool tt_upper = false;  // le score de la table est exact ou un majorant
-    if (const TTEntry* entry = probe(key)) {
-        tt_move = entry->move;
-        tt_score = from_tt_score(entry->score, ply);
-        tt_depth = entry->depth;
-        tt_lower = entry->flag != UPPER;
-        tt_upper = entry->flag != LOWER;
+    TTData entry;
+    if (probe(key, entry)) {
+        tt_move = entry.move;
+        tt_score = from_tt_score(entry.score, ply);
+        tt_depth = entry.depth;
+        tt_lower = entry.flag != UPPER;
+        tt_upper = entry.flag != LOWER;
         // Le score de la table vaut pour tous les coups, pas sans `excluded`.
         // Un noeud PV ne se contente pas d'un score d'un coup precedent : les
         // repetitions possibles ont change depuis.
-        if (entry->depth >= depth && excluded == NO_MOVE && !(pv && entry->generation != generation_)) {
-            int score = from_tt_score(entry->score, ply);
-            if (entry->flag == EXACT) return score;
-            if (entry->flag == LOWER && score > alpha) alpha = score;
-            else if (entry->flag == UPPER && score < beta) beta = score;
+        if (entry.depth >= depth && excluded == NO_MOVE && !(pv && entry.generation != generation_)) {
+            int score = from_tt_score(entry.score, ply);
+            if (entry.flag == EXACT) return score;
+            if (entry.flag == LOWER && score > alpha) alpha = score;
+            else if (entry.flag == UPPER && score < beta) beta = score;
             if (alpha >= beta) return score;
         }
     }
@@ -1120,8 +1215,8 @@ std::vector<Move> Searcher::principal_variation(Move first, int max_length) {
         if (std::find(legal.begin(), legal.end(), m) == legal.end()) break;
         pos_.make_move(m);
         pv.push_back(m);
-        const TTEntry* entry = probe(pos_.key());
-        m = entry ? entry->move : NO_MOVE;
+        TTData entry;
+        m = probe(pos_.key(), entry) ? entry.move : NO_MOVE;
     }
     for (auto it = pv.rbegin(); it != pv.rend(); ++it) pos_.unmake_move(*it);
     return pv;
