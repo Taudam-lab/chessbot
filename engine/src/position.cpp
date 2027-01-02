@@ -363,6 +363,16 @@ void Position::unmake_move(Move m) {
     key_ = undo.key;  // les put/remove ci-dessus ont modifie la cle : on la restaure
 }
 
+std::uint64_t Position::key_after(Move m) const {
+    const Zobrist& z = zobrist();
+    const int from = move_from(m), to = move_to(m), piece = board_[from], captured = board_[to];
+    std::uint64_t key = key_ ^ z.black_to_move ^ z.piece_square[piece][from] ^ z.piece_square[piece][to];
+    if (captured != NO_PIECE) key ^= z.piece_square[captured][to];
+    if (en_passant_ != NO_SQUARE) key ^= z.en_passant_file[file_of(en_passant_)];
+    if (move_flag(m) == DOUBLE_PUSH) key ^= z.en_passant_file[file_of(to)];
+    return key;
+}
+
 void Position::make_null_move() {
     const Zobrist& z = zobrist();
     history_.push_back(Undo{NO_PIECE, castling_, en_passant_, halfmove_clock_, key_});
@@ -386,13 +396,16 @@ void Position::unmake_null_move() {
     key_ = undo.key;
 }
 
-bool Position::is_repetition() const {
+bool Position::is_repetition(int plies_from_root) const {
     // history_[i].key est la cle de la position avant le i-eme coup. Une meme
     // position a le meme camp au trait : on remonte de deux en deux, sans
     // depasser le dernier coup irreversible (pion ou prise).
     int n = int(history_.size());
-    for (int back = 2; back <= halfmove_clock_ && back <= n; back += 2)
-        if (history_[n - back].key == key_) return true;
+    int seen_before_root = 0;
+    for (int back = 2; back <= halfmove_clock_ && back <= n; back += 2) {
+        if (history_[n - back].key != key_) continue;
+        if (back <= plies_from_root || ++seen_before_root == 2) return true;
+    }
     return false;
 }
 

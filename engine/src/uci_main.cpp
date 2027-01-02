@@ -219,7 +219,7 @@ private:
             const bool internal = value.empty() || value == "<empty>" || value == "<internal>";
             if (value == "<classical>" || (internal && !HAS_EMBEDDED_NET)) {
                 nnue::set_enabled(false);
-                searcher_->new_game();  // la table garde des evals de l'ancienne evaluation
+                searcher_->new_game();  // la table et le cache gardent des evals de l'ancienne evaluation
                 log_line("evaluation classique");
                 return;
             }

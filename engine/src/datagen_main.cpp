@@ -31,7 +31,7 @@
 //      de la premiere position enregistree) ;
 //   2. partie a nombre de noeuds fixe ; elle est jetee si la premiere
 //      recherche donne plus de --max-opening-score (ouverture deja perdue) ;
-//   3. fin par mat, pat, repetition, 50 coups, materiel insuffisant, ou
+//   3. fin par mat, pat, triple repetition, 50 coups, materiel insuffisant, ou
 //      adjudication : gain si un camp a au moins --win-score pendant
 //      --win-plies demi-coups de suite, nulle si |score| <= --draw-score pendant
 //      --draw-plies demi-coups apres le demi-coup --draw-after, nulle aussi au

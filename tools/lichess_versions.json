@@ -154,5 +154,9 @@
   {
     "version": "v33-vitesse-3",
     "since": "2027-01-02T12:00:05+00:00"
+  },
+  {
+    "version": "v34-fausses-nulles",
+    "since": "2027-01-02T12:29:27+00:00"
   }
 ]

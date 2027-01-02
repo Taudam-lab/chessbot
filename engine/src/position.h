@@ -61,9 +61,12 @@ public:
     void make_null_move();
     void unmake_null_move();
 
-    // La position actuelle est-elle deja apparue depuis le dernier coup
-    // irreversible ? (equivalent de python-chess `is_repetition(2)`).
-    bool is_repetition() const;
+    // Nulle par repetition, `plies_from_root` demi-coups sous la racine de la
+    // recherche. Une position deja vue depuis la racine compte des sa deuxieme
+    // occurrence : le camp qui l'a permise une fois peut la repeter. Une position
+    // jouee avant la racine ne compte qu'a sa troisieme occurrence, comme la
+    // regle : l'adversaire peut encore s'en ecarter. Hors recherche (0) : la regle.
+    bool is_repetition(int plies_from_root = 0) const;
     // Regles de python-chess `is_insufficient_material()` : aucun des deux
     // camps ne peut mater, quelle que soit la suite.
     bool is_insufficient_material() const;
@@ -103,6 +106,10 @@ public:
     // zero : sert a verifier la mise a jour incrementale.
     std::uint64_t key() const { return key_; }
     std::uint64_t compute_key() const;
+    // Cle qu'aura la position apres `m`, sans le jouer : sert a precharger la
+    // table. Fausse pour un roque, une promotion, une prise en passant ou un coup
+    // qui change les droits de roque : le prechargement est alors perdu, sans plus.
+    std::uint64_t key_after(Move m) const;
 
     // Accumulateur NNUE de la position (reseau actif seulement). Chaque coup
     // note les pieces qui changent ; l'accumulateur n'est calcule qu'ici, a

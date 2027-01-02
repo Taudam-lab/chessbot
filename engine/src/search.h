@@ -175,7 +175,7 @@ private:
     int capture_score(Move m) const;
     // Historique d'un coup calme : (camp, depart, arrivee), plus la continuation.
     int quiet_history(Move m, int ply) const;
-    bool is_draw() const;
+    bool is_draw(int ply) const;
     void check_time();
     void poll_ponderhit();
     double hard_deadline() const;
@@ -186,7 +186,10 @@ private:
     void update_history(Move m, int bonus, int ply);
     // Eval statique corrigee. `raw` : evaluate() de la position, calculee ici si
     // elle vaut NO_EVAL.
-    int corrected_eval(int& raw) const;
+    int corrected_eval(int& raw);
+    // evaluate() de la position, lue dans eval_cache_ si elle y est : une eval sur
+    // cinq porte sur une position evaluee peu avant (+6 % de n/s).
+    int cached_eval();
     void update_correction(int error, int depth);
     // Numero « piece, case d'arrivee » du coup joue `back` demi-coups avant le
     // noeud `ply` ; -1 si inconnu (avant la racine) ou coup nul.
@@ -207,12 +210,15 @@ private:
 
     bool probe(std::uint64_t key, TTData& out) const;
     void store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move, int raw_eval);
-    // Charge en cache l'entree de la position courante : appele juste apres un
-    // coup, le chargement se fait pendant les tests de legalite et d'echec,
-    // avant le sondage du noeud fils.
-    void prefetch_tt() const {
+    // Charge en cache l'entree de la position de cle `key`. Appele avant de jouer
+    // un coup (Position::key_after) : le chargement se fait pendant le coup et les
+    // tests de legalite et d'echec, avant le sondage du noeud fils. Le faire juste
+    // apres le coup coute 2 % de n/s.
+    void prefetch_tt(std::uint64_t key) const {
 #if defined(__GNUC__)
-        __builtin_prefetch(&tt_[pos_.key() & tt_mask_]);
+        __builtin_prefetch(&tt_[key & tt_mask_]);
+#else
+        (void)key;
 #endif
     }
 
@@ -244,6 +250,11 @@ private:
     static constexpr int CORRECTION_TABLES = 3;
     std::vector<std::int16_t> correction_;
     void correction_slots(int (&slots)[CORRECTION_TABLES]) const;
+    // Dernieres evals calculees, une case par position : 48 bits hauts de la cle,
+    // puis l'eval sur 16 bits. 2 Mo : plus petit, moins de doublons evites ; 8 Mo
+    // n'est pas plus rapide.
+    static constexpr std::size_t EVAL_CACHE_SIZE = std::size_t(1) << 18;
+    std::vector<std::uint64_t> eval_cache_;
     int static_evals_[2 * MAX_PLY + 8];  // eval statique a chaque demi-coup (-INFINITE_SCORE en echec)
     int root_depth_ = 0;
     std::uint64_t nodes_ = 0;
