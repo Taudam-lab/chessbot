@@ -12,21 +12,11 @@ Bitboard KNIGHT_ATTACKS[64];
 Bitboard KING_ATTACKS[64];
 Bitboard PAWN_ATTACKS[2][64];
 
-namespace {
-
-struct Magic {
-    Bitboard mask;
-    Bitboard magic;
-    Bitboard* attacks;
-    int shift;
-
-    unsigned index(Bitboard occupied) const {
-        return unsigned(((occupied & mask) * magic) >> shift);
-    }
-};
-
 Magic BISHOP_MAGICS[64];
 Magic ROOK_MAGICS[64];
+
+namespace {
+
 // Tailles totales connues : somme sur les 64 cases de 2^(bits du masque).
 Bitboard BISHOP_TABLE[5248];
 Bitboard ROOK_TABLE[102400];
@@ -130,16 +120,6 @@ Bitboard step_attacks(int sq, const int steps[][2], int count) {
 }
 
 }  // namespace
-
-Bitboard bishop_attacks(int sq, Bitboard occupied) {
-    const Magic& m = BISHOP_MAGICS[sq];
-    return m.attacks[m.index(occupied)];
-}
-
-Bitboard rook_attacks(int sq, Bitboard occupied) {
-    const Magic& m = ROOK_MAGICS[sq];
-    return m.attacks[m.index(occupied)];
-}
 
 void init_bitboards() {
     static bool done = false;

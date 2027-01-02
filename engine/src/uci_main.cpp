@@ -219,12 +219,14 @@ private:
             const bool internal = value.empty() || value == "<empty>" || value == "<internal>";
             if (value == "<classical>" || (internal && !HAS_EMBEDDED_NET)) {
                 nnue::set_enabled(false);
+                searcher_->new_game();  // la table garde des evals de l'ancienne evaluation
                 log_line("evaluation classique");
                 return;
             }
             std::string error;
             if (internal ? load_embedded_net(error) : nnue::load(value, error)) {
                 nnue::set_enabled(true);
+                searcher_->new_game();
                 log_line("reseau NNUE charge : " + (internal ? std::string("integre") : value));
             } else {
                 log_line("reseau NNUE refuse (" + error + "), evaluation inchangee");

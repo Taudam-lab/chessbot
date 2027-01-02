@@ -10,6 +10,8 @@
 //                                 un compte par ligne en sortie
 //   perft hash <prof> [FEN]       verifie la cle Zobrist incrementale a
 //                                 chaque noeud contre un recalcul complet
+//   perft etapes <prof>           verifie la generation par etapes (captures,
+//                                 coups calmes, is_pseudo_legal) a chaque noeud
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -70,6 +72,36 @@ std::uint64_t perft_checked(Position& pos, int depth) {
     return nodes;
 }
 
+// Verifie a chaque noeud la generation par etapes : generate_captures puis
+// generate_quiets redonnent generate_pseudo_legal, chacun dans le meme ordre, et
+// is_pseudo_legal repond juste sur les 65 536 coups codables.
+std::uint64_t check_stages(Position& pos, int depth) {
+    MoveList all, captures, quiets;
+    generate_pseudo_legal(pos, all);
+    generate_captures(pos, captures);
+    generate_quiets(pos, quiets);
+    std::vector<char> expected(65536, 0);
+    int c = 0, q = 0;
+    for (Move m : all) {
+        expected[m] = 1;
+        const bool ok = is_capture(m) ? c < captures.size && captures.moves[c++] == m
+                                      : q < quiets.size && quiets.moves[q++] == m;
+        if (!ok) throw std::runtime_error("etapes differentes : " + move_to_uci(m) + " dans " + pos.fen());
+    }
+    if (c != captures.size || q != quiets.size) throw std::runtime_error("coups en trop : " + pos.fen());
+    for (int m = 0; m < 65536; ++m)
+        if (is_pseudo_legal(pos, Move(m)) != bool(expected[m]))
+            throw std::runtime_error("is_pseudo_legal faux : coup " + num(m) + " dans " + pos.fen());
+    std::uint64_t nodes = 1;
+    if (depth > 0)
+        for (Move m : all) {
+            pos.make_move(m);
+            if (pos.was_legal()) nodes += check_stages(pos, depth - 1);
+            pos.unmake_move(m);
+        }
+    return nodes;
+}
+
 struct Reference {
     const char* name;
     const char* fen;
@@ -117,6 +149,16 @@ int run_suite(int max_depth) {
     std::printf("\n%s, %.1f millions de positions/s\n", failures ? "ECHECS" : "Tout est OK",
                 total_seconds > 0 ? total_nodes / total_seconds / 1e6 : 0.0);
     return failures ? 1 : 0;
+}
+
+int run_stages_check(int depth) {
+    for (const Reference& ref : REFERENCES) {
+        Position pos;
+        pos.set_fen(ref.fen);
+        std::printf("%-18s OK : %s positions\n", ref.name, num(check_stages(pos, depth)).c_str());
+        std::fflush(stdout);
+    }
+    return 0;
 }
 
 std::string fen_from_args(int argc, char** argv, int first) {
@@ -172,7 +214,7 @@ int run_hash_check(int depth, const std::string& fen) {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage : perft suite [prof max] | divide <prof> [FEN] | batch <prof> | hash <prof> [FEN]\n");
+                 "usage : perft suite [prof max] | divide <prof> [FEN] | batch <prof> | hash <prof> [FEN] | etapes <prof>\n");
     return 2;
 }
 
@@ -187,6 +229,7 @@ int main(int argc, char** argv) {
         if (argc < 3) return usage();
         int depth = std::atoi(argv[2]);
         if (depth < 1) return usage();
+        if (command == "etapes") return run_stages_check(depth);
         if (command == "divide") return run_divide(depth, fen_from_args(argc, argv, 3));
         if (command == "batch") return run_batch(depth);
         if (command == "hash") return run_hash_check(depth, fen_from_args(argc, argv, 3));

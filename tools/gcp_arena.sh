@@ -155,8 +155,10 @@ tar -xf engine-ref.tar -C ref
 cd repo
 python3 -m venv venv
 venv/bin/pip install -q -r requirements.txt
-# -march=native : les moteurs tournent sur la machine qui les compile.
-FLAGS='-O3 -std=c++14 -march=native -Wall -Wextra'
+# -march=native : les moteurs tournent sur la machine qui les compile. -flto
+# comme en production (sans la PGO) : sinon une fonction deplacee dans un en-tete
+# donnerait ici une vitesse qu'elle ne donne pas en ligne.
+FLAGS='-O3 -std=c++14 -march=native -flto=auto -Wall -Wextra'
 make -C ../ref/engine build/taudambot build/perft CXXFLAGS="\$FLAGS"
 make -C engine BUILD=build-dev build-dev/taudambot build-dev/perft CXXFLAGS="\$FLAGS"
 ../ref/engine/build/perft suite 4

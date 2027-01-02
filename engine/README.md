@@ -67,6 +67,7 @@ introuvables).
 ```bash
 ./build/perft suite 5          # positions de reference, comptes publies
 ./build/perft hash 3 <FEN>     # cle Zobrist et annulation des coups, a chaque noeud
+./build/perft etapes 2         # generation par etapes : captures puis coups calmes, a chaque noeud
 ./build/perft divide 3 <FEN>   # compte par coup a la racine, pour deboguer
 python -m tools.check_perft    # comparaison a python-chess (depuis la racine du projet)
 python -m tools.check_engine   # evaluation classique et recherche comparees a la version Python

@@ -74,8 +74,29 @@ extern Bitboard KING_ATTACKS[64];
 // PAWN_ATTACKS[c][sq] : cases attaquees par un pion de couleur c en sq.
 extern Bitboard PAWN_ATTACKS[2][64];
 
-Bitboard bishop_attacks(int sq, Bitboard occupied);
-Bitboard rook_attacks(int sq, Bitboard occupied);
+// Attaques d'une piece glissante : voir bitboard.cpp. Definies ici pour etre
+// integrees a l'appel meme sans -flto.
+struct Magic {
+    Bitboard mask;
+    Bitboard magic;
+    Bitboard* attacks;
+    int shift;
+
+    unsigned index(Bitboard occupied) const {
+        return unsigned(((occupied & mask) * magic) >> shift);
+    }
+};
+extern Magic BISHOP_MAGICS[64];
+extern Magic ROOK_MAGICS[64];
+
+inline Bitboard bishop_attacks(int sq, Bitboard occupied) {
+    const Magic& m = BISHOP_MAGICS[sq];
+    return m.attacks[m.index(occupied)];
+}
+inline Bitboard rook_attacks(int sq, Bitboard occupied) {
+    const Magic& m = ROOK_MAGICS[sq];
+    return m.attacks[m.index(occupied)];
+}
 inline Bitboard queen_attacks(int sq, Bitboard occupied) {
     return bishop_attacks(sq, occupied) | rook_attacks(sq, occupied);
 }
