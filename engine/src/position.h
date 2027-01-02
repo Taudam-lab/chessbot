@@ -106,6 +106,10 @@ public:
     // zero : sert a verifier la mise a jour incrementale.
     std::uint64_t key() const { return key_; }
     std::uint64_t compute_key() const;
+    // Cle qu'aura la position apres `m`, sans le jouer : sert a precharger la
+    // table. Fausse pour un roque, une promotion, une prise en passant ou un coup
+    // qui change les droits de roque : le prechargement est alors perdu, sans plus.
+    std::uint64_t key_after(Move m) const;
 
     // Accumulateur NNUE de la position (reseau actif seulement). Chaque coup
     // note les pieces qui changent ; l'accumulateur n'est calcule qu'ici, a

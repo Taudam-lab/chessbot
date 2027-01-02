@@ -457,11 +457,13 @@ Searcher::~Searcher() { stop_helpers(); }
 void Searcher::init_heuristics() {
     continuation_.resize(std::size_t(PIECE_SQUARES) * PIECE_SQUARES);
     correction_.resize(std::size_t(CORRECTION_TABLES) * 2 * CORRECTION_SIZE);
+    eval_cache_.resize(EVAL_CACHE_SIZE);
     std::memset(history_, 0, sizeof(history_));
 }
 
 void Searcher::new_game() {
     std::fill(correction_.begin(), correction_.end(), std::int16_t(0));
+    std::fill(eval_cache_.begin(), eval_cache_.end(), std::uint64_t(0));
     std::memset(history_, 0, sizeof(history_));
     std::fill(continuation_.begin(), continuation_.end(), std::int16_t(0));
     oldest_generation_ = generation_ + 1;
@@ -715,8 +717,17 @@ void Searcher::correction_slots(int (&slots)[CORRECTION_TABLES]) const {
     }
 }
 
-int Searcher::corrected_eval(int& raw) const {
-    if (raw == NO_EVAL) raw = evaluate(pos_);
+int Searcher::cached_eval() {
+    const std::uint64_t key = pos_.key();
+    std::uint64_t& slot = eval_cache_[key & (EVAL_CACHE_SIZE - 1)];
+    if ((slot ^ key) >> 16 == 0) return std::int16_t(std::uint16_t(slot));
+    const int raw = evaluate(pos_);
+    if (std::abs(raw) < -NO_EVAL) slot = (key & ~std::uint64_t(0xFFFF)) | std::uint16_t(raw);
+    return raw;
+}
+
+int Searcher::corrected_eval(int& raw) {
+    if (raw == NO_EVAL) raw = cached_eval();
     if (!CORRECTION_HIST) return raw;
     int slots[CORRECTION_TABLES];
     correction_slots(slots);
@@ -1017,7 +1028,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
             reduction += std::min((eval - beta) / NULL_MOVE_EVAL_DIVISOR, NULL_MOVE_EVAL_MAX);
         moved_[ply] = -1;
         pos_.make_null_move();
-        prefetch_tt();
+        prefetch_tt(pos_.key());
         int score = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1, -1, NO_MOVE, !cut_node);
         pos_.unmake_null_move();
         if (score >= beta) return beta;
@@ -1091,8 +1102,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
                 continue;
             }
         }
+        prefetch_tt(pos_.key_after(m));
         pos_.make_move(m);
-        prefetch_tt();
         if (!pos_.was_legal()) {
             pos_.unmake_move(m);
             continue;

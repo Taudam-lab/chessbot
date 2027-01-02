@@ -363,6 +363,16 @@ void Position::unmake_move(Move m) {
     key_ = undo.key;  // les put/remove ci-dessus ont modifie la cle : on la restaure
 }
 
+std::uint64_t Position::key_after(Move m) const {
+    const Zobrist& z = zobrist();
+    const int from = move_from(m), to = move_to(m), piece = board_[from], captured = board_[to];
+    std::uint64_t key = key_ ^ z.black_to_move ^ z.piece_square[piece][from] ^ z.piece_square[piece][to];
+    if (captured != NO_PIECE) key ^= z.piece_square[captured][to];
+    if (en_passant_ != NO_SQUARE) key ^= z.en_passant_file[file_of(en_passant_)];
+    if (move_flag(m) == DOUBLE_PUSH) key ^= z.en_passant_file[file_of(to)];
+    return key;
+}
+
 void Position::make_null_move() {
     const Zobrist& z = zobrist();
     history_.push_back(Undo{NO_PIECE, castling_, en_passant_, halfmove_clock_, key_});
