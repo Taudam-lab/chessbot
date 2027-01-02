@@ -35,11 +35,11 @@ Où trouver quoi :
 
 ### Version en production
 
-`v32-net234m` (image `v48`, depuis le 01/01/2027) : réseau `net234m-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
+`v33-vitesse-3` (image `v49`, depuis le 02/01/2027) : réseau `net234m-512-s8`, entraîné sur des parties du moteur contre lui-même, constantes de recherche réglées trois fois par SPSA, table de 256 Mo et historique gardés entre les coups, moteur compilé avec LTO et PGO, livre d'ouvertures corrigé.
 
 ## Progression du bot
 
-Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v32-net234m`) désigne ce qui change dans le jeu ; celui de l'image (`v48`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
+Toutes les versions suivies sur Lichess, de la première à celle en production. Le numéro de version (`v33-vitesse-3`) désigne ce qui change dans le jeu ; celui de l'image (`v49`) avance à chaque image Docker déployée, même pour un simple réglage de `config.yml`. L'Elo est mesuré en arène, avec son intervalle à 95 %.
 
 | Version | Image | Date | Changement | Elo en arène |
 |---|---|---|---|---|
@@ -80,7 +80,8 @@ Toutes les versions suivies sur Lichess, de la première à celle en production.
 | `v29-net23l` | `v45` | 24/12 | **réseau `net23l-512-s8`** : deux petites couches de plus | +15 [+3 ; +27] sur le moteur `v42`, +8 [+1 ; +15] avec le premier match |
 | `v30-donnees-gen4` | `v46` | 26/12 | **réseau `net234l-512-s8`** : gen 4 ajoutée, 2,31 milliards de positions | +45 [+21 ; +69] |
 | `v31-coups-calmes` | `v47` | 27/12 | **coups calmes** : historique de continuation, LMR logarithmique et élagage des coups tardifs (LMP), ensemble | +13 [+3 ; +24] |
-| `v32-net234m` (en production) | `v48` | 01/01 | **réseau `net234m-512-s8`** : `net234l` entraîné 4 époques de plus sur les mêmes données, mieux mélangées | +6 [+0 ; +12], non confirmé |
+| `v32-net234m` | `v48` | 01/01 | **réseau `net234m-512-s8`** : `net234l` entraîné 4 époques de plus sur les mêmes données, mieux mélangées | +6 [+0 ; +12], non confirmé |
+| `v33-vitesse-3` (en production) | `v49` | 02/01 | coups générés par étapes et éval gardée dans la table : 7 % de nœuds par seconde en plus | +6 [−0,5 ; +12,7], non confirmé |
 
 - Sauf mention contraire, les matchs opposent une version à la précédente, en 10+0.1. Le nombre de parties et le détail sont dans [`VERSIONS.md`](VERSIONS.md) et [`docs/decisions/`](docs/decisions/README.md).
 - « Non confirmé » : l'intervalle contient 0, le gain peut être nul.
