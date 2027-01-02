@@ -604,11 +604,11 @@ void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag,
     slot->save(key, TTData{generation_, score, std::int16_t(depth), flag, move, std::int16_t(eval)});
 }
 
-bool Searcher::is_draw() const {
+bool Searcher::is_draw(int ply) const {
     if (pos_.is_insufficient_material()) return true;
     if (pos_.halfmove_clock() >= 100) return true;
     // Il faut au moins 4 demi-coups reversibles pour repeter une position.
-    return pos_.halfmove_clock() >= 4 && pos_.is_repetition();
+    return pos_.halfmove_clock() >= 4 && pos_.is_repetition(ply);
 }
 
 int Searcher::capture_score(Move m) const {
@@ -943,7 +943,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     ++nodes_;
     check_time();
 
-    if (is_draw()) return 0;
+    if (is_draw(ply)) return 0;
     if (ply >= KILLER_SLOTS - 1) return evaluate(pos_);
 
     // Noeud PV : fenetre ouverte, son score exact compte. Les elagages

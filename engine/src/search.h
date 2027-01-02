@@ -175,7 +175,7 @@ private:
     int capture_score(Move m) const;
     // Historique d'un coup calme : (camp, depart, arrivee), plus la continuation.
     int quiet_history(Move m, int ply) const;
-    bool is_draw() const;
+    bool is_draw(int ply) const;
     void check_time();
     void poll_ponderhit();
     double hard_deadline() const;

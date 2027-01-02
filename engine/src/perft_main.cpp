@@ -4,7 +4,8 @@
 // promotion, clouage...) les fausse.
 //
 // Usage :
-//   perft suite [profondeur max]  positions de reference, comptes connus
+//   perft suite [profondeur max]  positions de reference, comptes connus, et
+//                                 regle des repetitions
 //   perft divide <prof> [FEN]     compte par coup a la racine (pour deboguer)
 //   perft batch <prof>            une FEN par ligne sur l'entree standard,
 //                                 un compte par ligne en sortie
@@ -123,8 +124,33 @@ const Reference REFERENCES[] = {
      {46, 2079, 89890, 3894594, 164075551, 0, 0}},
 };
 
+// Regle des repetitions : la tour blanche et le roi noir font l'aller-retour
+// depuis la position de depart, atteinte a nouveau apres 4 puis 8 demi-coups.
+int check_repetitions() {
+    Position pos;
+    pos.set_fen("6k1/8/8/8/8/8/8/R5K1 w - - 0 1");
+    const char* cycle[] = {"a1a2", "g8g7", "a2a1", "g7g8"};
+    bool ok = !pos.is_repetition();
+    for (int ply = 1; ply <= 8; ++ply) {
+        MoveList list;
+        generate_legal(pos, list);
+        for (Move m : list)
+            if (move_to_uci(m) == cycle[(ply - 1) % 4]) {
+                pos.make_move(m);
+                break;
+            }
+        // Dans la partie, la troisieme occurrence seulement ; dans la recherche,
+        // la deuxieme suffit si la premiere n'est pas anterieure a la racine.
+        ok = ok && pos.is_repetition() == (ply == 8);
+        ok = ok && pos.is_repetition(3) == (ply == 8);
+        ok = ok && pos.is_repetition(4) == (ply >= 4);
+    }
+    std::printf("%-18s         : %s\n", "repetitions", ok ? "OK" : "ECHEC");
+    return !ok;
+}
+
 int run_suite(int max_depth) {
-    int failures = 0;
+    int failures = check_repetitions();
     std::uint64_t total_nodes = 0;
     double total_seconds = 0;
     for (const Reference& ref : REFERENCES) {

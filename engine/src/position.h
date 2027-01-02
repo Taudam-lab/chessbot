@@ -61,9 +61,12 @@ public:
     void make_null_move();
     void unmake_null_move();
 
-    // La position actuelle est-elle deja apparue depuis le dernier coup
-    // irreversible ? (equivalent de python-chess `is_repetition(2)`).
-    bool is_repetition() const;
+    // Nulle par repetition, `plies_from_root` demi-coups sous la racine de la
+    // recherche. Une position deja vue depuis la racine compte des sa deuxieme
+    // occurrence : le camp qui l'a permise une fois peut la repeter. Une position
+    // jouee avant la racine ne compte qu'a sa troisieme occurrence, comme la
+    // regle : l'adversaire peut encore s'en ecarter. Hors recherche (0) : la regle.
+    bool is_repetition(int plies_from_root = 0) const;
     // Regles de python-chess `is_insufficient_material()` : aucun des deux
     // camps ne peut mater, quelle que soit la suite.
     bool is_insufficient_material() const;

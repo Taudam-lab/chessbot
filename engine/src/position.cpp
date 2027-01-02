@@ -386,13 +386,16 @@ void Position::unmake_null_move() {
     key_ = undo.key;
 }
 
-bool Position::is_repetition() const {
+bool Position::is_repetition(int plies_from_root) const {
     // history_[i].key est la cle de la position avant le i-eme coup. Une meme
     // position a le meme camp au trait : on remonte de deux en deux, sans
     // depasser le dernier coup irreversible (pion ou prise).
     int n = int(history_.size());
-    for (int back = 2; back <= halfmove_clock_ && back <= n; back += 2)
-        if (history_[n - back].key == key_) return true;
+    int seen_before_root = 0;
+    for (int back = 2; back <= halfmove_clock_ && back <= n; back += 2) {
+        if (history_[n - back].key != key_) continue;
+        if (back <= plies_from_root || ++seen_before_root == 2) return true;
+    }
     return false;
 }
 
