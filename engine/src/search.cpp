@@ -180,7 +180,6 @@ int LMP_NOT_IMPROVING_PCT = 60;
 constexpr int TT_MOVE_SCORE = 1000000;
 constexpr int CAPTURE_SCORE = 100000;
 constexpr int PROMOTION_SCORE = 90000;
-constexpr int LOSING_CAPTURE_SCORE = -100000;  // sous tout historique
 constexpr int KILLER_SCORES[2] = {80000, 79000};
 // Historique des coups calmes, borne par HISTORY_MAX (sous les killers) :
 // la mise a jour « gravity » freine d'autant plus que la valeur s'approche de
@@ -569,13 +568,15 @@ std::uint64_t Searcher::TTEntry::load(TTData& out) const {
     out.depth = std::int16_t(std::uint16_t(h));
     out.flag = std::uint8_t(h >> 16);
     out.move = Move(h >> 32);
+    out.eval = std::int16_t(std::uint16_t(h >> 48));
     return check.load(std::memory_order_relaxed) ^ l ^ h;
 }
 
 void Searcher::TTEntry::save(std::uint64_t key, const TTData& data) {
     const std::uint64_t l = (std::uint64_t(data.generation) << 32) | std::uint32_t(data.score);
     const std::uint64_t h = std::uint64_t(std::uint16_t(data.depth)) | (std::uint64_t(data.flag) << 16) |
-                            (std::uint64_t(data.move) << 32);
+                            (std::uint64_t(data.move) << 32) |
+                            (std::uint64_t(std::uint16_t(data.eval)) << 48);
     low.store(l, std::memory_order_relaxed);
     high.store(h, std::memory_order_relaxed);
     check.store(key ^ l ^ h, std::memory_order_relaxed);
@@ -586,7 +587,7 @@ bool Searcher::probe(std::uint64_t key, TTData& out) const {
     return TT_PERSIST && tt_[(key & tt_mask_) ^ 1].load(out) == key && out.generation >= oldest_generation_;
 }
 
-void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move) {
+void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move, int raw_eval) {
     TTEntry* slot = &tt_[key & tt_mask_];
     TTData old, old_other;
     if (TT_PERSIST && slot->load(old) != key) {
@@ -599,7 +600,8 @@ void Searcher::store(std::uint64_t key, int score, int depth, std::uint8_t flag,
         };
         if (other->load(old_other) == key || worth(old_other) < worth(old)) slot = other;
     }
-    slot->save(key, TTData{generation_, score, std::int16_t(depth), flag, move});
+    const int eval = std::abs(raw_eval) < -NO_EVAL ? raw_eval : NO_EVAL;
+    slot->save(key, TTData{generation_, score, std::int16_t(depth), flag, move, std::int16_t(eval)});
 }
 
 bool Searcher::is_draw() const {
@@ -622,6 +624,56 @@ int Searcher::move_score(Move m, Move tt_move, int ply) const {
     if (m == killers_[ply][0]) return KILLER_SCORES[0];
     if (m == killers_[ply][1]) return KILLER_SCORES[1];
     return quiet_history(m, ply);
+}
+
+Move Searcher::next_move(MovePicker& p) const {
+    // Note les coups de la liste ; le coup de la table, deja joue, en sort.
+    const auto score_list = [&] {
+        int kept = 0;
+        for (int i = 0; i < p.moves.size; ++i) {
+            const Move m = p.moves.moves[i];
+            if (m == p.tt_move) continue;
+            p.moves.moves[kept] = m;
+            p.scores[kept++] = move_score(m, NO_MOVE, p.ply);
+        }
+        p.left = p.moves.size = kept;
+    };
+    switch (p.stage) {
+    case MovePicker::TT_MOVE:
+        p.stage = MovePicker::GENERATE_CAPTURES;
+        if (p.tt_move != NO_MOVE && is_pseudo_legal(pos_, p.tt_move)) return p.tt_move;
+        // fallthrough
+    case MovePicker::GENERATE_CAPTURES:
+        generate_captures(pos_, p.moves);
+        score_list();
+        p.stage = MovePicker::CAPTURES;
+        // fallthrough
+    case MovePicker::CAPTURES:
+        // L'echange n'est calcule que pour une prise sur le point d'etre essayee :
+        // un noeud qui coupe avant ne paie rien. Perdante, elle attend la fin.
+        while (p.left > 0) {
+            --p.left;
+            const Move m = pick_move(p.moves, p.scores);
+            if (!SEE_ORDER || see_ge(pos_, m, -SEE_ORDER_MARGIN)) return m;
+            p.losing.add(m);
+        }
+        p.stage = MovePicker::GENERATE_QUIETS;
+        // fallthrough
+    case MovePicker::GENERATE_QUIETS:
+        generate_quiets(pos_, p.moves);
+        score_list();
+        p.stage = MovePicker::QUIETS;
+        // fallthrough
+    case MovePicker::QUIETS:
+        if (p.left > 0) {
+            --p.left;
+            return pick_move(p.moves, p.scores);
+        }
+        p.stage = MovePicker::LOSING_CAPTURES;
+        // fallthrough
+    default:
+        return p.next_losing < p.losing.size ? p.losing.moves[p.next_losing++] : NO_MOVE;
+    }
 }
 
 int Searcher::quiet_history(Move m, int ply) const {
@@ -663,8 +715,8 @@ void Searcher::correction_slots(int (&slots)[CORRECTION_TABLES]) const {
     }
 }
 
-int Searcher::corrected_eval() const {
-    const int raw = evaluate(pos_);
+int Searcher::corrected_eval(int& raw) const {
+    if (raw == NO_EVAL) raw = evaluate(pos_);
     if (!CORRECTION_HIST) return raw;
     int slots[CORRECTION_TABLES];
     correction_slots(slots);
@@ -843,7 +895,8 @@ void Searcher::search_root(int depth, Move previous_best, int alpha, int beta, M
     sort_moves(moves, scores);
 
     const bool in_check = pos_.in_check();
-    static_evals_[0] = (LMR_LOG || RFP_IMPROVING || LMP_DEPTH) && !in_check ? corrected_eval() : -INFINITE_SCORE;
+    int raw_eval = NO_EVAL;
+    static_evals_[0] = (LMR_LOG || RFP_IMPROVING || LMP_DEPTH) && !in_check ? corrected_eval(raw_eval) : -INFINITE_SCORE;
 
     best_move = NO_MOVE;
     best_score = -INFINITE_SCORE;
@@ -899,6 +952,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     const std::uint64_t key = pos_.key();
     Move tt_move = NO_MOVE;
     int tt_score = 0, tt_depth = -1;
+    int raw_eval = NO_EVAL;
     bool tt_lower = false;  // le score de la table est exact ou un minorant
     bool tt_upper = false;  // le score de la table est exact ou un majorant
     TTData entry;
@@ -906,6 +960,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         tt_move = entry.move;
         tt_score = from_tt_score(entry.score, ply);
         tt_depth = entry.depth;
+        raw_eval = entry.eval;
         tt_lower = entry.flag != UPPER;
         tt_upper = entry.flag != LOWER;
         // Le score de la table vaut pour tous les coups, pas sans `excluded`.
@@ -925,7 +980,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
 
     if (depth <= 0) {
         if (!limits_.use_quiescence) return evaluate(pos_);
-        return quiescence(alpha, beta, ply, QS_EVASIONS && (known_check >= 0 ? known_check != 0 : pos_.in_check()));
+        return quiescence(alpha, beta, ply, QS_EVASIONS && (known_check >= 0 ? known_check != 0 : pos_.in_check()),
+                          raw_eval);
     }
 
     // IIR : pas de coup de la table, la position est neuve ; un demi-coup de
@@ -933,7 +989,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     if (IIR_MIN_DEPTH && depth >= IIR_MIN_DEPTH && tt_move == NO_MOVE && excluded == NO_MOVE) --depth;
 
     const bool in_check = known_check >= 0 ? known_check != 0 : pos_.in_check();
-    const int static_eval = in_check ? -INFINITE_SCORE : corrected_eval();
+    const int static_eval = in_check ? -INFINITE_SCORE : corrected_eval(raw_eval);
     // Estimation pour la reverse futility et le null move : le score de la table
     // vient d'une recherche, il est plus fiable dans le sens que sa borne garantit.
     int eval = static_eval;
@@ -967,11 +1023,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         if (score >= beta) return beta;
     }
 
-    MoveList moves;
-    generate_pseudo_legal(pos_, moves);
-    int scores[256];
-    for (int i = 0; i < moves.size; ++i) scores[i] = move_score(moves.moves[i], tt_move, ply);
-
+    MovePicker picker(tt_move, ply);
     int best_score = -INFINITE_SCORE;
     Move best_move = NO_MOVE;
     int legal_count = 0;
@@ -987,20 +1039,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
     // Pieces qui masquent chaque roi, calculees au premier coup elague du noeud.
     bool blockers_known = false;
     Bitboard own_blockers = 0, their_blockers = 0;
-    for (int i = 0; i < moves.size; ++i) {
-        // L'echange n'est calcule que pour une prise sur le point d'etre essayee :
-        // un noeud qui coupe avant ne paie rien. Perdante, elle est reclassee.
-        int next = best_index(moves, scores);
-        while (SEE_ORDER) {
-            const Move c = moves.moves[next];
-            if (!is_capture(c) || scores[next] < 0 || scores[next] == TT_MOVE_SCORE ||
-                see_ge(pos_, c, -SEE_ORDER_MARGIN))
-                break;
-            scores[next] = LOSING_CAPTURE_SCORE + capture_score(c);
-            next = best_index(moves, scores);
-        }
-        Move m = moves.moves[next];
-        scores[next] = USED_SCORE;
+    while (const Move m = next_move(picker)) {
         if (m == excluded) continue;
         const bool capture = is_capture(m);
         // A calculer avant de jouer le coup.
@@ -1146,11 +1185,11 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, int known_check, 
         update_correction(best_score - static_eval, depth);
 
     if (TT_KEEP_MOVE && flag == UPPER && tt_move != NO_MOVE) best_move = tt_move;
-    store(key, to_tt_score(best_score, ply), depth, flag, best_move);
+    store(key, to_tt_score(best_score, ply), depth, flag, best_move, raw_eval);
     return best_score;
 }
 
-int Searcher::quiescence(int alpha, int beta, int ply, bool in_check) {
+int Searcher::quiescence(int alpha, int beta, int ply, bool in_check, int raw_eval) {
     ++nodes_;
     check_time();
 
@@ -1158,7 +1197,7 @@ int Searcher::quiescence(int alpha, int beta, int ply, bool in_check) {
     // les parades sont essayees. Seules les prises prolongent la quiescence, une
     // suite d'echecs y est donc finie.
     const bool evading = in_check && ply < MAX_PLY;
-    const int stand_pat = evading ? -INFINITE_SCORE : corrected_eval();
+    const int stand_pat = evading ? -INFINITE_SCORE : corrected_eval(raw_eval);
     // On suppose qu'il existe toujours un coup au moins aussi bon que « ne
     // rien faire » : faux en zugzwang, mais approximation standard.
     if (stand_pat >= beta) return stand_pat;

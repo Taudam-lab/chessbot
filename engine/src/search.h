@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "movegen.h"
 #include "position.h"
 
 namespace chess {
@@ -120,7 +121,9 @@ private:
         std::int16_t depth;
         std::uint8_t flag;
         Move move;
+        std::int16_t eval;  // evaluate() de la position, avant correction ; NO_EVAL si inconnue
     };
+    static constexpr int NO_EVAL = -32768;
     // Entree en memoire, partagee entre threads sans verrou : `check` vaut
     // cle ^ low ^ high. Une entree melangee par deux ecritures simultanees ne
     // repond plus a sa cle et passe pour vide. Acces atomiques sans ordre
@@ -128,7 +131,7 @@ private:
     struct TTEntry {
         std::atomic<std::uint64_t> check;
         std::atomic<std::uint64_t> low;   // generation (32 bits hauts), score (32 bas)
-        std::atomic<std::uint64_t> high;  // profondeur (16), borne (8), coup (16)
+        std::atomic<std::uint64_t> high;  // eval (16 bits hauts), coup (16), libre (8), borne (8), profondeur (16)
 
         std::uint64_t load(TTData& out) const;  // rend la cle
         void save(std::uint64_t key, const TTData& data);
@@ -145,7 +148,25 @@ private:
     // un noeud ou l'on attendait l'inverse) ; ne sert qu'a la LMR logarithmique.
     int negamax(int depth, int alpha, int beta, int ply, int known_check = -1, Move excluded = NO_MOVE,
                 bool cut_node = false);
-    int quiescence(int alpha, int beta, int ply, bool in_check);
+    // `raw_eval` : evaluate() de la position si l'appelant la connait.
+    int quiescence(int alpha, int beta, int ply, bool in_check, int raw_eval = NO_EVAL);
+
+    // Coups d'un noeud, generes par etapes : coup de la table, prises, coups
+    // calmes, prises perdantes. Un noeud qui coupe tot ne genere pas le reste.
+    struct MovePicker {
+        enum Stage { TT_MOVE, GENERATE_CAPTURES, CAPTURES, GENERATE_QUIETS, QUIETS, LOSING_CAPTURES };
+        MovePicker(Move tt, int node_ply) : tt_move(tt), ply(node_ply) {}
+        int stage = TT_MOVE;
+        Move tt_move;
+        int ply;
+        int left = 0;  // coups encore a prendre a cette etape
+        MoveList moves;
+        int scores[256];
+        MoveList losing;  // prises perdantes (SEE_ORDER), dans l'ordre ou elles seront cherchees
+        int next_losing = 0;
+    };
+    // Prochain coup pseudo-legal a chercher, NO_MOVE quand il n'y en a plus.
+    Move next_move(MovePicker& picker) const;
     // Une profondeur entiere : recherche a la racine dans la fenetre d'aspiration
     // autour de `previous_score`, elargie tant que le score en sort.
     void search_depth(int depth, Move first, int previous_score, Move& best_move, int& best_score);
@@ -163,7 +184,9 @@ private:
     std::vector<Move> principal_variation(Move first, int max_length);
     void record_killer(Move m, int ply);
     void update_history(Move m, int bonus, int ply);
-    int corrected_eval() const;
+    // Eval statique corrigee. `raw` : evaluate() de la position, calculee ici si
+    // elle vaut NO_EVAL.
+    int corrected_eval(int& raw) const;
     void update_correction(int error, int depth);
     // Numero « piece, case d'arrivee » du coup joue `back` demi-coups avant le
     // noeud `ply` ; -1 si inconnu (avant la racine) ou coup nul.
@@ -183,7 +206,7 @@ private:
     void stop_helpers();
 
     bool probe(std::uint64_t key, TTData& out) const;
-    void store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move);
+    void store(std::uint64_t key, int score, int depth, std::uint8_t flag, Move move, int raw_eval);
     // Charge en cache l'entree de la position courante : appele juste apres un
     // coup, le chargement se fait pendant les tests de legalite et d'echec,
     // avant le sondage du noeud fils.

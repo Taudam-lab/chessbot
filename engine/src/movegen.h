@@ -28,6 +28,15 @@ void generate_pseudo_legal(const Position& pos, MoveList& list);
 // filtrage de legalite pres.
 void generate_captures(const Position& pos, MoveList& list);
 
+// Le reste des pseudo-legaux : coups calmes, roques et promotions sans prise.
+// Captures et coups calmes gardent chacun l'ordre de generate_pseudo_legal.
+void generate_quiets(const Position& pos, MoveList& list);
+
+// `m` fait-il partie de generate_pseudo_legal ? Sert a jouer le coup de la table
+// avant d'avoir genere quoi que ce soit : il peut venir d'une autre position
+// (collision de cles).
+bool is_pseudo_legal(const Position& pos, Move m);
+
 // Coups legaux, par filtrage des pseudo-legaux. Plus simple que rapide : la
 // recherche, elle, filtrera au fil de l'eau sans construire cette liste.
 void generate_legal(Position& pos, MoveList& list);

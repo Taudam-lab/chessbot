@@ -86,6 +86,18 @@ void generate_pawn_captures(const Position& pos, MoveList& list) {
     }
 }
 
+void generate_pawn_quiets(const Position& pos, MoveList& list) {
+    Color us = pos.side_to_move();
+    Bitboard pawns = pos.pieces(us, PAWN);
+    Bitboard empty = ~pos.occupied();
+    int up = us == WHITE ? 8 : -8;
+    Bitboard before_promotion = us == WHITE ? RANK_7 : RANK_2;
+    Bitboard single = shift(pawns & ~before_promotion, up) & empty;
+    add_pawn_moves(list, single, up, QUIET);
+    add_pawn_moves(list, shift(single & (us == WHITE ? RANK_3 : RANK_6), up) & empty, 2 * up, DOUBLE_PUSH);
+    add_promotions(list, shift(pawns & before_promotion, up) & empty, up, false);
+}
+
 // `targets_mask` restreint les cases d'arrivee : toutes sauf les notres pour
 // la generation complete, les seules pieces adverses pour les captures.
 template <typename AttackFn>
@@ -151,6 +163,48 @@ void generate_captures(const Position& pos, MoveList& list) {
     list.size = 0;
     generate_pawn_captures(pos, list);
     generate_all_pieces(pos, list, pos.pieces(~pos.side_to_move()));
+}
+
+void generate_quiets(const Position& pos, MoveList& list) {
+    list.size = 0;
+    generate_pawn_quiets(pos, list);
+    generate_all_pieces(pos, list, ~pos.occupied());
+    generate_castling(pos, list);
+}
+
+bool is_pseudo_legal(const Position& pos, Move m) {
+    const int from = move_from(m), to = move_to(m), flag = move_flag(m);
+    const Color us = pos.side_to_move();
+    const int piece = pos.piece_on(from);
+    if (piece == NO_PIECE || color_of(piece) != us) return false;
+    if (flag != QUIET && flag != DOUBLE_PUSH && flag != CAPTURE) {
+        // Roque, prise en passant, promotion : rares, on cherche dans la liste.
+        MoveList list;
+        if (is_capture(m)) generate_captures(pos, list);
+        else generate_quiets(pos, list);
+        for (Move other : list)
+            if (other == m) return true;
+        return false;
+    }
+    const Bitboard target = square_bb(to), occupied = pos.occupied();
+    if (!(target & (flag == CAPTURE ? pos.pieces(~us) : ~occupied))) return false;
+    const PieceType pt = type_of(piece);
+    if (pt == PAWN) {
+        if (square_bb(from) & (us == WHITE ? RANK_7 : RANK_2)) return false;  // ce serait une promotion
+        const int up = us == WHITE ? 8 : -8;
+        if (flag == CAPTURE) return (PAWN_ATTACKS[us][from] & target) != 0;
+        if (flag == QUIET) return to == from + up;
+        return (square_bb(from) & (us == WHITE ? RANK_2 : RANK_7)) && to == from + 2 * up &&
+               !(occupied & square_bb(from + up));
+    }
+    if (flag == DOUBLE_PUSH) return false;
+    switch (pt) {
+        case KNIGHT: return (KNIGHT_ATTACKS[from] & target) != 0;
+        case BISHOP: return (bishop_attacks(from, occupied) & target) != 0;
+        case ROOK: return (rook_attacks(from, occupied) & target) != 0;
+        case QUEEN: return (queen_attacks(from, occupied) & target) != 0;
+        default: return (KING_ATTACKS[from] & target) != 0;
+    }
 }
 
 void generate_legal(Position& pos, MoveList& list) {
