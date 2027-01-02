@@ -2,7 +2,7 @@
 
 - **Date** : 02/01/2027
 - **Type** : Décision + résultat
-- **Statut** : Retenue (image `v51` construite, mise en ligne le même jour : voir `VERSIONS.md`)
+- **Statut** : Retenue, déployée le 02/01/2027 à 13:13 UTC (image `v51`, tag `v35-cache-evals`)
 - **Branche / commit** : `cache-evals`, partie de `fausses-nulles` @ `a6a7a0e` (v50) ; prototypes mesurés sur `vitesse-etapes` @ `ee7ffb5`
 - **Version concernée** : image `v51` ; prototypes comparés à la `v49`, code final à la `v50`
 
