@@ -2,9 +2,9 @@
 
 - **Date** : 01/01/2027
 - **Type** : Décision + résultat
-- **Statut** : Retenue, sans match (choix de l'utilisateur), non déployée
-- **Branche / commit** : `fausses-nulles`, depuis `main` @ `32336e9` (v49)
-- **Version concernée** : aucune ; le défaut est dans toutes les images jusqu'à la v49 et dans la release v1.0
+- **Statut** : Retenue, sans match (choix de l'utilisateur), déployée le 02/01/2027 à 12:29 UTC (image `v50`, tag `v34-fausses-nulles`)
+- **Branche / commit** : `fausses-nulles` @ `c1c15e4`, depuis `main` @ `32336e9` (v49)
+- **Version concernée** : `v34-fausses-nulles` / image `v50` (retour arrière : image `v49`) ; le défaut est dans toutes les images jusqu'à la v49 et dans la release v1.0
 
 ## Contexte
 
@@ -35,7 +35,7 @@ côtés, `perft suite 5` OK. Vitesse comparée sur la v48 seulement, sur le port
 
 ## Conséquences et suite
 
-À utiliser pour la gen 5 et la prochaine image.
+En ligne dans l'image `v50`. À utiliser pour la gen 5.
 
 ## Liens
 
